@@ -1,0 +1,218 @@
+{
+  "meta": {
+    "name": "Idlewood",
+    "biome": "meadows",
+    "sizeMeters": 250,
+    "bounds": { "minX": -125, "maxX": 125, "minZ": -125, "maxZ": 125 },
+    "spawnPoint": { "x": 0, "y": 0, "z": 10, "facing": "north" }
+  },
+  "terrain": {
+    "paths": [
+      {
+        "id": "crossroads_east_west",
+        "width": 5.5,
+        "points": [{ "x": -95, "z": 0 }, { "x": 0, "z": 0 }, { "x": 95, "z": 0 }]
+      },
+      {
+        "id": "crossroads_north_south",
+        "width": 5.5,
+        "points": [{ "x": 0, "z": -95 }, { "x": 0, "z": 0 }, { "x": 0, "z": 95 }]
+      },
+      {
+        "id": "lake_trail",
+        "width": 4,
+        "points": [{ "x": 18, "z": 0 }, { "x": 38, "z": 24 }, { "x": 46, "z": 42 }]
+      }
+    ],
+    "lake": {
+      "id": "idlewood_lake",
+      "center": { "x": 62, "z": 58 },
+      "radiusX": 30,
+      "radiusZ": 24,
+      "dock": { "x": 46, "z": 42, "width": 4, "length": 12, "rotationY": 0.78 }
+    }
+  },
+  "zones": [
+    {
+      "id": "crossroads_hub",
+      "label": "Idlewood Crossroads",
+      "center": { "x": 0, "z": 0 },
+      "radius": 28,
+      "ground": "cobblestone_blend",
+      "landmarks": [
+        {
+          "id": "idlewood_inn",
+          "type": "inn",
+          "x": -14,
+          "z": -14,
+          "npc": "Innkeeper",
+          "interact": "Rent Room / Talk",
+          "features": ["cooking_hearth", "upstairs_room_warp"]
+        },
+        {
+          "id": "blacksmith_forge",
+          "type": "blacksmith",
+          "x": 15,
+          "z": -13,
+          "npc": "Blacksmith",
+          "interact": "Trade / Smelt / Smith",
+          "features": ["furnace", "anvil", "tool_rack"]
+        },
+        {
+          "id": "apothecary_cottage",
+          "type": "apothecary",
+          "x": -18,
+          "z": 12,
+          "npc": "Apothecary",
+          "interact": "Brew / Bandages / Trade"
+        },
+        {
+          "id": "tailor_shop",
+          "type": "tailor",
+          "x": 14,
+          "z": 12,
+          "npc": "Tailor",
+          "interact": "Loom / Sew / Trade"
+        },
+        {
+          "id": "leatherworker_butcher",
+          "type": "leatherworker",
+          "x": 28,
+          "z": -10,
+          "npc": "Leatherworker & Butcher",
+          "interact": "Tan Hides / Trade"
+        }
+      ]
+    },
+    {
+      "id": "farm_and_pasture",
+      "label": "Idlewood Farmstead",
+      "center": { "x": -36, "z": 26 },
+      "radius": 22,
+      "ground": "tilled_meadow",
+      "resources": [
+        { "type": "crop_plot_flax", "count": 6, "respawnSec": 45 },
+        { "type": "crop_plot_veg", "count": 6, "respawnSec": 45 },
+        { "type": "sheep_pen", "x": -44, "z": 34, "sheepCount": 4, "interact": "Shear / Feed Sheep" }
+      ]
+    },
+    {
+      "id": "fishermans_dock",
+      "label": "Lake Dock",
+      "center": { "x": 46, "z": 42 },
+      "radius": 14,
+      "ground": "sandy_shore",
+      "landmarks": [
+        {
+          "id": "fisherman_hut",
+          "type": "hut",
+          "x": 38,
+          "z": 34,
+          "npc": "Fisherman",
+          "interact": "Learn Fishing / Trade"
+        }
+      ],
+      "resources": [
+        { "type": "fishing_spot_net", "x": 49, "z": 46, "interact": "Fish (Net)" },
+        { "type": "fishing_spot_rod", "x": 54, "z": 50, "interact": "Fish (Rod)" }
+      ]
+    },
+    {
+      "id": "meadow_grove",
+      "label": "Western Grove",
+      "center": { "x": -62, "z": -14 },
+      "radius": 30,
+      "ground": "meadow_grass",
+      "landmarks": [
+        { "id": "lumberjack_camp", "type": "camp", "x": -48, "z": -8, "npc": "Lumberjack", "interact": "Trade / Woodworking" }
+      ],
+      "resources": [
+        { "type": "tree_regular", "count": 14, "respawnSec": 12 },
+        { "type": "tree_oak", "count": 6, "respawnSec": 20 },
+        { "type": "campfire_ring", "x": -46, "z": -4, "interact": "Cook Food" }
+      ]
+    },
+    {
+      "id": "rocky_outcrop",
+      "label": "North Quarry",
+      "center": { "x": 8, "z": -64 },
+      "radius": 22,
+      "ground": "rocky_dirt",
+      "resources": [
+        { "type": "ore_copper", "count": 5, "respawnSec": 15 },
+        { "type": "ore_tin", "count": 5, "respawnSec": 15 },
+        { "type": "ore_iron", "count": 3, "respawnSec": 30 }
+      ]
+    },
+    {
+      "id": "hunting_meadow",
+      "label": "South Outskirts",
+      "center": { "x": -12, "z": 72 },
+      "radius": 26,
+      "ground": "tall_grass",
+      "spawns": [
+        { "type": "chicken", "level": 1, "count": 4, "respawnSec": 15 },
+        { "type": "boar", "level": 3, "count": 3, "respawnSec": 25 },
+        { "type": "goblin_scout", "level": 4, "count": 3, "respawnSec": 25, "offset": { "x": 20, "z": 10 } }
+      ]
+    }
+  ],
+  "interiors": {
+    "inn_room_01": {
+      "label": "Idlewood Inn - Rented Room",
+      "entryFrom": "idlewood_inn",
+      "returnSpawn": { "x": -14, "y": 0, "z": -9 },
+      "size": { "width": 8, "depth": 8 },
+      "interactables": [
+        { "type": "bed", "x": -2.5, "z": -2.5, "interact": "Rest (Restore HP & Stamina)" },
+        { "type": "storage_chest", "x": 2.5, "z": -2.5, "interact": "Open Storage" }
+      ]
+    }
+  },
+  "props": [
+    { "id": "farm_fence_n1", "prefab": "fence_segment", "x": -42.4, "z": 14.8, "rotationY": 0 },
+    { "id": "farm_fence_n2", "prefab": "fence_segment", "x": -39.2, "z": 14.8, "rotationY": 0 },
+    { "id": "farm_gate_n", "prefab": "fence_gate", "x": -36.0, "z": 14.8, "rotationY": 0 },
+    { "id": "farm_fence_n3", "prefab": "fence_segment", "x": -32.8, "z": 14.8, "rotationY": 0 },
+    { "id": "farm_fence_n4", "prefab": "fence_segment", "x": -29.6, "z": 14.8, "rotationY": 0 },
+    { "id": "farm_fence_e1", "prefab": "fence_segment", "x": -27.8, "z": 16.6, "rotationY": 1.57 },
+    { "id": "farm_fence_e2", "prefab": "fence_segment", "x": -27.8, "z": 19.8, "rotationY": 1.57 },
+    { "id": "farm_fence_e3", "prefab": "fence_segment", "x": -27.8, "z": 23.0, "rotationY": 1.57 },
+    { "id": "farm_fence_e4", "prefab": "fence_segment", "x": -27.8, "z": 26.2, "rotationY": 1.57 },
+    { "id": "farm_fence_w1", "prefab": "fence_segment", "x": -44.2, "z": 16.6, "rotationY": 1.57 },
+    { "id": "farm_fence_w2", "prefab": "fence_segment", "x": -44.2, "z": 19.8, "rotationY": 1.57 },
+    { "id": "farm_fence_w3", "prefab": "fence_segment", "x": -44.2, "z": 23.0, "rotationY": 1.57 },
+    { "id": "farm_fence_s1", "prefab": "fence_segment", "x": -36.0, "z": 28.2, "rotationY": 0 },
+    { "id": "farm_fence_s2", "prefab": "fence_segment", "x": -32.8, "z": 28.2, "rotationY": 0 },
+    { "id": "farm_fence_s3", "prefab": "fence_segment", "x": -29.6, "z": 28.2, "rotationY": 0 },
+    { "id": "farm_hay_1", "prefab": "hay_bale", "x": -42.4, "z": 26.4, "rotationY": 0.35 },
+    { "id": "farm_hay_2", "prefab": "hay_bale", "x": -41.1, "z": 27.2, "rotationY": -0.2 },
+
+    { "id": "inn_wall_sw", "prefab": "stone_wall", "x": -19.2, "z": -5.4, "rotationY": 0 },
+    { "id": "inn_wall_se", "prefab": "stone_wall", "x": -8.8, "z": -5.4, "rotationY": 0 },
+    { "id": "inn_fence_w1", "prefab": "fence_segment", "x": -22.4, "z": -9.8, "rotationY": 1.57 },
+    { "id": "inn_fence_w2", "prefab": "fence_segment", "x": -22.4, "z": -13.0, "rotationY": 1.57 },
+    { "id": "inn_bench_1", "prefab": "bench", "x": -18.5, "z": -7.5, "rotationY": 0 },
+    { "id": "inn_barrel_1", "prefab": "barrel", "x": -8.4, "z": -7.8, "rotationY": 0.4 },
+
+    { "id": "smith_wall_sw", "prefab": "stone_wall", "x": 9.4, "z": -6.2, "rotationY": 0 },
+    { "id": "smith_wall_e1", "prefab": "stone_wall", "x": 21.8, "z": -10.5, "rotationY": 1.57 },
+    { "id": "smith_crate_1", "prefab": "wooden_crate", "x": 20.2, "z": -7.8, "rotationY": 0.25 },
+
+    { "id": "apoth_fence_w1", "prefab": "fence_segment", "x": -24.4, "z": 10.6, "rotationY": 1.57 },
+    { "id": "apoth_fence_w2", "prefab": "fence_segment", "x": -24.4, "z": 13.8, "rotationY": 1.57 },
+    { "id": "apoth_fence_s1", "prefab": "fence_segment", "x": -21.4, "z": 17.6, "rotationY": 0 },
+    { "id": "apoth_fence_s2", "prefab": "fence_segment", "x": -18.2, "z": 17.6, "rotationY": 0 },
+    { "id": "apoth_fence_s3", "prefab": "fence_segment", "x": -15.0, "z": 17.6, "rotationY": 0 },
+
+    { "id": "tailor_wall_s1", "prefab": "stone_wall", "x": 10.8, "z": 17.6, "rotationY": 0 },
+    { "id": "tailor_wall_s2", "prefab": "stone_wall", "x": 14.0, "z": 17.6, "rotationY": 0 },
+    { "id": "tailor_wall_s3", "prefab": "stone_wall", "x": 17.2, "z": 17.6, "rotationY": 0 },
+
+    { "id": "hub_lantern_nw", "prefab": "lantern_post", "x": -4.6, "z": -4.6, "rotationY": 0.78 },
+    { "id": "hub_lantern_ne", "prefab": "lantern_post", "x": 4.6, "z": -4.6, "rotationY": -0.78 },
+    { "id": "hub_lantern_sw", "prefab": "lantern_post", "x": -4.6, "z": 4.6, "rotationY": 2.35 },
+    { "id": "dock_barrel_1", "prefab": "barrel", "x": 42.2, "z": 38.6, "rotationY": 0.6 },
+    { "id": "dock_crate_1", "prefab": "wooden_crate", "x": 41.2, "z": 39.6, "rotationY": 0.2 }
+  ]
+}
