@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { LandmarkDef, PlacedPropDef, WorldLayout } from './types.ts';
+import type { LandmarkDef, PlacedModularPieceDef, PlacedPropDef, WorldLayout } from './types.ts';
 import { createSeededRng } from './layoutLoader.ts';
 import {
   WATER_LEVEL,
@@ -30,12 +30,16 @@ import {
 } from './assets.ts';
 import { PREFAB_CATALOG, buildPrefabMesh } from './prefabs.ts';
 import { DECOR_CATALOG, isDecorPrefab, loadDecorInstance } from './decorLoader.ts';
+import { findModularAssetByPath } from './modularCatalog.ts';
+import { loadModularPieceInstance, type ModularColliderLocal } from './modularLoader.ts';
+import { attachGlbNpcVariant } from './npcLoader.ts';
 import { GrassField } from './grassSystem.ts';
 import type {
   BoxCollider,
   BuildingFootprint,
   CircleCollider,
   Collider,
+  CombatEnemy,
   EditableObject,
   Interactable,
 } from '../systems/types.ts';
@@ -44,6 +48,8 @@ export interface OverworldCallbacks {
   onLog: (msg: string, tone?: 'info' | 'action' | 'zone' | 'rest') => void;
   onRestInInn: () => void;
   onOpenInnChest: () => void;
+  onTalkInnkeeper?: () => void;
+  onGatherResource?: (kind: string) => void;
 }
 
 export interface OverworldBundle {
@@ -53,12 +59,14 @@ export interface OverworldBundle {
   colliders: Collider[];
   interactables: Interactable[];
   editableObjects: EditableObject[];
+  enemies: CombatEnemy[];
   cameraOccluders: THREE.Object3D[];
   placeableSurfaces: THREE.Object3D[];
   rebuildRoads: (includeTerrainBlend: boolean) => void;
   refreshGrass: () => void;
   setInnChestLidOpen: (open: boolean) => void;
   spawnPlacedProp: (propDef: PlacedPropDef) => EditableObject;
+  spawnModularPiece: (pieceDef: PlacedModularPieceDef) => EditableObject;
   update: (dt: number, elapsed: number, playerPos: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -125,6 +133,7 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
   const colliders: Collider[] = [];
   const interactables: Interactable[] = [];
   const editableObjects: EditableObject[] = [];
+  const enemies: CombatEnemy[] = [];
   const cameraOccluders: THREE.Object3D[] = [];
   const placeableSurfaces: THREE.Object3D[] = [];
   const buildingFootprints: BuildingFootprint[] = [];
@@ -132,7 +141,12 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
   const flameMeshes: THREE.Mesh[] = [];
   const flickerLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
   const chimneySmokes: ChimneySmoke[] = [];
-  const npcs: Array<{ mesh: THREE.Group; baseY: number; phase: number }> = [];
+  const npcs: Array<{
+    mesh: THREE.Group;
+    baseY: number;
+    phase: number;
+    updateIdle?: (elapsed: number) => void;
+  }> = [];
   const creatures: AnimatedCreature[] = [];
   const fishingSpots: Array<{ ring: THREE.Mesh; marker: THREE.Mesh; phase: number }> = [];
   const clouds: Array<{ mesh: THREE.Group; speed: number }> = [];
@@ -394,10 +408,10 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
 
       const anchoredPoints: Array<{ target: THREE.Vector3; local: THREE.Vector3 }> = [];
 
-      // Place Landmark NPC cleanly near the front entrance (or behind tavern counter for Innkeeper)
+      // Place Landmark NPC cleanly near the front entrance (or behind the open East tavern bar in Idlewood Inn)
       const npcLocal =
         lm.id === 'idlewood_inn'
-          ? new THREE.Vector3(3.4, 0.05, -2.8) // Inside Idlewood Inn behind the tavern bar!
+          ? new THREE.Vector3(4.55, 0.05, -3.35) // Behind East tavern bar with unobstructed view of Great Room
           : built.frontDoorLocal.clone().add(new THREE.Vector3(2.25, -1.1, 0.45));
       const npcWorld = computeLocalToWorld(npcLocal);
       const npcY = lm.id === 'idlewood_inn' ? built.group.position.y + 0.05 : getTerrainHeight(npcWorld.x, npcWorld.z, layout);
@@ -405,8 +419,19 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
       npcMesh.position.set(npcWorld.x, npcY, npcWorld.z);
       npcMesh.rotation.y = rotY;
       group.add(npcMesh);
-      const npcRecord = { mesh: npcMesh, baseY: npcY, phase: rngGlobal() * Math.PI * 2 };
+      const npcRecord: {
+        mesh: THREE.Group;
+        baseY: number;
+        phase: number;
+        updateIdle?: (elapsed: number) => void;
+      } = { mesh: npcMesh, baseY: npcY, phase: rngGlobal() * Math.PI * 2 };
       npcs.push(npcRecord);
+
+      void attachGlbNpcVariant(npcMesh, lm.id, lm.npc, npcRecord.phase).then((handle) => {
+        if (handle) {
+          npcRecord.updateIdle = handle.updateIdle;
+        }
+      });
 
       const npcCollider: CircleCollider = {
         kind: 'circle',
@@ -418,19 +443,23 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
 
       const npcInteractable: Interactable = {
         id: `npc_${lm.id}`,
-        label: `${lm.npc} — ${lm.interact}`,
+        label: lm.id === 'idlewood_inn' ? 'Talk to Innkeeper' : `${lm.npc} — ${lm.interact}`,
         scene: 'overworld',
         position: new THREE.Vector3(npcWorld.x, npcY + 1.85, npcWorld.z),
-        radius: 3.6,
+        radius: lm.id === 'idlewood_inn' ? 4.4 : 3.6,
         category: 'npc',
         targetMesh: npcMesh,
         onInteract: () => {
           triggerBounce(npcMesh);
           if (lm.id === 'idlewood_inn') {
-            callbacks.onLog(
-              `${lm.npc}: "Welcome inside Idlewood Inn! Your bed and storage chest are right over on the west side of the hall."`,
-              'action',
-            );
+            if (callbacks.onTalkInnkeeper) {
+              callbacks.onTalkInnkeeper();
+            } else {
+              callbacks.onLog(
+                `${lm.npc}: "Welcome to Idlewood Inn! Warm yourself by the hearth, or head up the west stairs to the player rooms anytime."`,
+                'action',
+              );
+            }
           } else {
             callbacks.onLog(
               `${lm.npc}: "${lm.interact}" — Step right inside ${titleCase(lm.id)} anytime!`,
@@ -467,8 +496,8 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
         }
         const innDef = layout.interiors.inn_room_01;
         const bedInteractText =
-          innDef?.interactables.find((it) => it.type === 'bed')?.interact ??
-          'Rest (Restore HP & Stamina)';
+          innDef?.interactables.find((it) => it.type === 'player_room_door' || it.type === 'bed')
+            ?.interact ?? 'Rest in Player Room (Restore HP & Stamina)';
         const chestInteractText =
           innDef?.interactables.find((it) => it.type === 'storage_chest')?.interact ??
           'Open Storage';
@@ -763,6 +792,7 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
             targetMesh: spot.group,
             onInteract: () => {
               callbacks.onLog(`You cast out at Idlewood Lake — ${res.interact ?? 'Fishing'}.`, 'action');
+              callbacks.onGatherResource?.('Fishing');
             },
           };
           interactables.push(spotInteract);
@@ -817,6 +847,7 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
                     : 'Inspecting ripe cabbages and pumpkins in the tilled bed (Farming).',
                   'action',
                 );
+                callbacks.onGatherResource?.('Farming');
               },
             };
             interactables.push(plotInteract);
@@ -891,6 +922,7 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
                   `You test your grip against the ${kind === 'oak' ? 'sturdy Oak' : 'meadow'} trunk (Woodworking).`,
                   'action',
                 );
+                callbacks.onGatherResource?.('Woodworking');
               },
             };
             interactables.push(treeInteract);
@@ -944,6 +976,7 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
                   `Metallic glints catch the sun on the ${oreLabel.replace('Mine ', '')} (Mining).`,
                   'action',
                 );
+                callbacks.onGatherResource?.('Mining');
               },
             };
             interactables.push(oreInteract);
@@ -974,6 +1007,9 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
     }
 
     if (zone.spawns) {
+      const hpBgMat = new THREE.MeshBasicMaterial({ color: '#1b1410', side: THREE.DoubleSide });
+      const hpFillMat = new THREE.MeshBasicMaterial({ color: '#c84433', side: THREE.DoubleSide });
+
       for (const sp of zone.spawns) {
         const originX = zone.center.x + (sp.offset?.x ?? 0);
         const originZ = zone.center.z + (sp.offset?.z ?? 0);
@@ -989,27 +1025,76 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
           mesh.position.set(cx, cy, cz);
           group.add(mesh);
 
-          creatures.push({
-            mesh,
-            homeX: cx,
-            homeZ: cz,
-            radius: sp.type === 'chicken' ? 1.6 : 2.4,
-            speed: sp.type === 'chicken' ? 0.65 : 0.45,
-            phase: rng() * Math.PI * 2,
-          });
+          const isChicken = sp.type === 'chicken';
+          const isBoar = sp.type === 'boar';
+          const height = isChicken ? 0.85 : isBoar ? 1.05 : 1.5;
+          const maxHp = isChicken ? 22 : isBoar ? 56 : 72;
+
+          // World-space floating HP bar (shown when damaged or aggroed)
+          const hpBarGroup = new THREE.Group();
+          hpBarGroup.position.set(0, height + 0.35, 0);
+          hpBarGroup.visible = false;
+          const hpBg = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.13), hpBgMat);
+          hpBarGroup.add(hpBg);
+          const hpBarFill = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.085), hpFillMat);
+          hpBarFill.position.z = 0.01;
+          hpBarGroup.add(hpBarFill);
+          mesh.add(hpBarGroup);
 
           const niceName = titleCase(sp.type);
-          interactables.push({
+          const enemy: CombatEnemy = {
             id: `spawn_${sp.type}_${i}`,
+            name: niceName,
+            type: sp.type,
+            level: sp.level,
+            mesh,
+            position: new THREE.Vector3(cx, cy, cz),
+            homeX: cx,
+            homeZ: cz,
+            wanderRadius: isChicken ? 1.8 : 2.6,
+            speed: isChicken ? 0.65 : 0.45,
+            chaseSpeed: isChicken ? 3.8 : isBoar ? 4.35 : 4.75,
+            phase: rng() * Math.PI * 2,
+            radius: isChicken ? 0.55 : isBoar ? 0.88 : 0.78,
+            height,
+            hp: maxHp,
+            maxHp,
+            damage: isChicken ? 0 : isBoar ? 14 : 18,
+            attackRange: isBoar ? 2.1 : 2.25,
+            attackCooldown: isBoar ? 1.65 : 1.55,
+            aggroRange: isChicken ? 0 : isBoar ? 9.5 : 11.5,
+            leashRange: 23,
+            hostile: !isChicken,
+            alive: true,
+            provoked: false,
+            respawnSec: sp.respawnSec ?? 25,
+            respawnTimer: 0,
+            knockbackVel: new THREE.Vector3(),
+            staggerTimer: 0,
+            hitFlashTimer: 0,
+            attackWindup: 0,
+            attackWindupDuration: isBoar ? 0.46 : 0.44,
+            attackCooldownTimer: 0,
+            hpBarGroup,
+            hpBarFill,
+          };
+          enemies.push(enemy);
+
+          interactables.push({
+            id: enemy.id,
             label: `${niceName} (Lv ${sp.level})`,
             scene: 'overworld',
-            position: new THREE.Vector3(cx, cy + 1.3, cz),
-            radius: 3.3,
+            position: enemy.position,
+            radius: 3.1,
             category: 'creature',
             targetMesh: mesh,
             onInteract: () => {
+              if (!enemy.alive) return;
               triggerBounce(mesh);
-              callbacks.onLog(`Observed ${niceName} (Level ${sp.level}) roaming the South Outskirts.`, 'info');
+              callbacks.onLog(
+                `${niceName} (Lv ${sp.level} · ${enemy.hp}/${enemy.maxHp} HP) — Left Click to attack, RMB/F to block.`,
+                'info',
+              );
             },
           });
         }
@@ -1217,6 +1302,112 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
     spawnPlacedProp(propDef);
   }
 
+  // 4b. Spawn Persisted Modular Building Pieces from layout.modularPieces (with OBB collision)
+  if (!layout.modularPieces) {
+    layout.modularPieces = [];
+  }
+
+  const spawnModularPiece = (pieceDef: PlacedModularPieceDef): EditableObject => {
+    const modRoot = new THREE.Group();
+    modRoot.name = `modular_piece_${pieceDef.id}`;
+    modRoot.position.set(pieceDef.position.x, pieceDef.position.y, pieceDef.position.z);
+    modRoot.rotation.set(pieceDef.rotation.x, pieceDef.rotation.y, pieceDef.rotation.z);
+    modRoot.scale.set(pieceDef.scale.x, pieceDef.scale.y, pieceDef.scale.z);
+    group.add(modRoot);
+
+    let modCol: BoxCollider | null = null;
+    let colLocal: ModularColliderLocal | null = null;
+    let deleted = false;
+
+    const syncCollider = () => {
+      if (!modCol || !colLocal) return;
+      const sx = Math.abs(modRoot.scale.x || 1);
+      const sz = Math.abs(modRoot.scale.z || 1);
+      const ry = modRoot.rotation.y;
+      const cos = Math.cos(ry);
+      const sin = Math.sin(ry);
+      const ox = colLocal.cx * sx;
+      const oz = colLocal.cz * sz;
+      modCol.x = modRoot.position.x + ox * cos + oz * sin;
+      modCol.z = modRoot.position.z - ox * sin + oz * cos;
+      modCol.hx = colLocal.hx * sx;
+      modCol.hz = colLocal.hz * sz;
+      modCol.rotationY = ry;
+    };
+
+    void loadModularPieceInstance(pieceDef.assetPath, false)
+      .then((loaded) => {
+        if (deleted) return;
+        modRoot.add(loaded.group);
+        placeableSurfaces.push(loaded.group);
+
+        if (loaded.colliderLocal) {
+          const groundHere = getTerrainHeight(modRoot.position.x, modRoot.position.z, layout);
+          const worldMinY = modRoot.position.y + loaded.colliderLocal.minY * (modRoot.scale.y || 1);
+          // Only block ground-level 2D movement when the piece sits at walking height (not 2nd-story overhangs)
+          if (worldMinY <= groundHere + 2.1) {
+            colLocal = loaded.colliderLocal;
+            modCol = {
+              kind: 'obb',
+              x: modRoot.position.x,
+              z: modRoot.position.z,
+              hx: colLocal.hx,
+              hz: colLocal.hz,
+              rotationY: modRoot.rotation.y,
+            };
+            syncCollider();
+            colliders.push(modCol);
+          }
+        }
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        callbacks.onLog(`Failed to load modular piece (${pieceDef.assetPath}): ${msg}`, 'info');
+      });
+
+    const entry = findModularAssetByPath(pieceDef.assetPath);
+    const label = entry?.label ?? pieceDef.assetPath.split('/').pop() ?? 'Modular Piece';
+
+    const editable: EditableObject = {
+      id: pieceDef.id,
+      label: `Modular: ${label}`,
+      kind: 'prop',
+      mesh: modRoot,
+      snapMode: 'surface',
+      canDelete: true,
+      onTransformSync: () => {
+        pieceDef.position.x = modRoot.position.x;
+        pieceDef.position.y = modRoot.position.y;
+        pieceDef.position.z = modRoot.position.z;
+        pieceDef.rotation.x = modRoot.rotation.x;
+        pieceDef.rotation.y = modRoot.rotation.y;
+        pieceDef.rotation.z = modRoot.rotation.z;
+        pieceDef.scale.x = modRoot.scale.x;
+        pieceDef.scale.y = modRoot.scale.y;
+        pieceDef.scale.z = modRoot.scale.z;
+        syncCollider();
+      },
+      onDelete: () => {
+        deleted = true;
+        group.remove(modRoot);
+        if (modCol) removeFromArray(colliders, modCol);
+        for (const ch of modRoot.children) {
+          removeFromArray(placeableSurfaces, ch);
+        }
+        removeFromArray(editableObjects, editable);
+        if (layout.modularPieces) {
+          removeFromArray(layout.modularPieces, pieceDef);
+        }
+      },
+    };
+    editableObjects.push(editable);
+    return editable;
+  };
+
+  for (const mp of layout.modularPieces) {
+    spawnModularPiece(mp);
+  }
+
   // 5. Scenic Meadows Valley Perimeter Trees & Rocks
   const rngDecor = createSeededRng('idlewood_valley_decor');
   for (let i = 0; i < 82; i++) {
@@ -1366,7 +1557,12 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
     }
 
     for (const npc of npcs) {
-      npc.mesh.position.y = npc.baseY + Math.sin(elapsed * 2.1 + npc.phase) * 0.025;
+      if (npc.updateIdle) {
+        npc.mesh.position.y = npc.baseY;
+        npc.updateIdle(elapsed);
+      } else {
+        npc.mesh.position.y = npc.baseY + Math.sin(elapsed * 2.1 + npc.phase) * 0.025;
+      }
       const dx = playerPos.x - npc.mesh.position.x;
       const dz = playerPos.z - npc.mesh.position.z;
       const distSq = dx * dx + dz * dz;
@@ -1425,12 +1621,14 @@ export function buildOverworld(layout: WorldLayout, callbacks: OverworldCallback
     colliders,
     interactables,
     editableObjects,
+    enemies,
     cameraOccluders,
     placeableSurfaces,
     rebuildRoads,
     refreshGrass,
     setInnChestLidOpen: (open: boolean) => setInnChestLidOpenFn(open),
     spawnPlacedProp,
+    spawnModularPiece,
     update,
     dispose,
   };

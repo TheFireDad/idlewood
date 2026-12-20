@@ -1,7 +1,18 @@
-import type { EditorMode, EditorSelectionInfo } from '../editor/worldEditor.ts';
+import type {
+  EditorMode,
+  EditorSelectionInfo,
+  ModularPlacementState,
+} from '../editor/worldEditor.ts';
 import type { PropPrefabId } from '../world/types.ts';
 import { PREFAB_CATALOG } from '../world/prefabs.ts';
 import { DECOR_CATALOG } from '../world/decorLoader.ts';
+import {
+  MODULAR_CATALOG,
+  MODULAR_CATEGORIES,
+  MODULAR_GRID_SIZE,
+  findModularAssetByPath,
+  type ModularCategoryId,
+} from '../world/modularCatalog.ts';
 import {
   KEY_ACTION_LIST,
   formatKeyCode,
@@ -9,7 +20,7 @@ import {
   type KeyAction,
 } from '../systems/keybindManager.ts';
 
-export type DevTabId = 'edit' | 'build' | 'hotkeys';
+export type DevTabId = 'edit' | 'build' | 'modular' | 'hotkeys';
 
 export interface DevPanelCallbacks {
   onClose: () => void;
@@ -19,6 +30,11 @@ export interface DevPanelCallbacks {
   onSplitRoad: () => void;
   onDeleteRoadPoint: () => void;
   onSelectBuildPrefab: (prefab: PropPrefabId, customGlbPath?: string) => void;
+  onSelectModularPiece: (assetPath: string) => void;
+  onSetModularGrid: (gridSize: number) => void;
+  onSetModularHeightStep: (step: number) => void;
+  onAdjustModularHeight: (dir: 1 | -1) => void;
+  onResetModularHeight: () => void;
   onCancelPlacement: () => void;
   onCopyJson: () => void;
   onDownloadJson: () => void;
@@ -50,12 +66,31 @@ export class DevPanel {
   private readonly buildStatusEl: HTMLElement;
   private readonly cancelPlaceBtn: HTMLButtonElement;
 
+  // Modular Building tab elements
+  private readonly modCatTabsEl: HTMLElement;
+  private readonly modSearchInput: HTMLInputElement;
+  private readonly modGridSnapEl: HTMLElement;
+  private readonly modHeightStepEl: HTMLElement;
+  private readonly modHeightValEl: HTMLElement;
+  private readonly modListEl: HTMLElement;
+  private readonly modStatusEl: HTMLElement;
+  private readonly modCancelBtn: HTMLButtonElement;
+
   // Hotkeys tab elements
   private readonly keybindListEl: HTMLElement;
   private readonly hotkeyStatusEl: HTMLElement;
 
   private activeTab: DevTabId = 'edit';
   private activePrefab: PropPrefabId | null = null;
+  private activeModularCat: ModularCategoryId = 'walls';
+  private modularSearchQuery = '';
+  private modularState: ModularPlacementState = {
+    activeAssetPath: null,
+    gridSize: MODULAR_GRID_SIZE,
+    heightStep: 1.0,
+    heightOffset: 0,
+    yawDeg: 0,
+  };
   private listeningAction: KeyAction | null = null;
   private visible = false;
   private readonly callbacks: DevPanelCallbacks;
@@ -77,6 +112,7 @@ export class DevPanel {
       <div class="dev-tabs" role="tablist">
         <button type="button" class="dev-tab active" data-dev-tab="edit">Edit</button>
         <button type="button" class="dev-tab" data-dev-tab="build">Build</button>
+        <button type="button" class="dev-tab" data-dev-tab="modular">Modular</button>
         <button type="button" class="dev-tab" data-dev-tab="hotkeys">Hotkeys</button>
       </div>
 
@@ -158,6 +194,45 @@ export class DevPanel {
         </div>
       </div>
 
+      <!-- MODULAR BUILDING TAB -->
+      <div class="dev-pane hidden" data-dev-pane="modular">
+        <div class="dev-section">
+          <div class="dev-label">Modular Kit (${MODULAR_CATALOG.length} glTF · ${MODULAR_GRID_SIZE.toFixed(1)}m Grid)</div>
+          <div class="dev-hint">
+            <strong>LMB</strong> Place · <strong>R / Q / E</strong> 90° Rot · <strong>Scroll / ↑↓</strong> Height · <strong>RMB / Esc</strong> Cancel
+          </div>
+          <div class="mod-snap-bar">
+            <span class="mod-snap-lbl">Grid</span>
+            <div class="mod-pill-group" data-el="mod-grid-snap"></div>
+          </div>
+          <div class="mod-snap-bar">
+            <span class="mod-snap-lbl">Step</span>
+            <div class="mod-pill-group" data-el="mod-height-step"></div>
+          </div>
+          <div class="mod-height-row">
+            <button type="button" class="dev-btn mod-mini-btn" data-el="mod-y-down">− Y</button>
+            <span class="mod-height-val" data-el="mod-y-val">Y +0.0m</span>
+            <button type="button" class="dev-btn mod-mini-btn" data-el="mod-y-up">+ Y</button>
+            <button type="button" class="dev-btn mod-mini-btn" data-el="mod-y-reset">0</button>
+          </div>
+        </div>
+        <div class="dev-section">
+          <div class="mod-cat-tabs" data-el="mod-cats"></div>
+          <input
+            type="text"
+            class="decor-glb-input"
+            data-el="mod-search"
+            placeholder="Filter modular pieces…"
+            autocomplete="off"
+          />
+          <div class="mod-piece-list" data-el="mod-list"></div>
+          <button type="button" class="dev-btn danger full-width hidden" data-el="mod-cancel">
+            Cancel Modular Placement (Esc)
+          </button>
+          <div class="dev-status" data-el="mod-status">Pick a modular piece to snap &amp; place.</div>
+        </div>
+      </div>
+
       <!-- HOTKEYS CONFIG TAB -->
       <div class="dev-pane hidden" data-dev-pane="hotkeys">
         <div class="dev-section">
@@ -174,6 +249,7 @@ export class DevPanel {
     this.panes = {
       edit: this.panel.querySelector<HTMLElement>('[data-dev-pane="edit"]')!,
       build: this.panel.querySelector<HTMLElement>('[data-dev-pane="build"]')!,
+      modular: this.panel.querySelector<HTMLElement>('[data-dev-pane="modular"]')!,
       hotkeys: this.panel.querySelector<HTMLElement>('[data-dev-pane="hotkeys"]')!,
     };
 
@@ -193,6 +269,15 @@ export class DevPanel {
     this.buildGridEl = this.panel.querySelector<HTMLElement>('[data-el="build-grid"]')!;
     this.buildStatusEl = this.panel.querySelector<HTMLElement>('[data-el="build-status"]')!;
     this.cancelPlaceBtn = this.panel.querySelector<HTMLButtonElement>('[data-el="cancel-place"]')!;
+
+    this.modCatTabsEl = this.panel.querySelector<HTMLElement>('[data-el="mod-cats"]')!;
+    this.modSearchInput = this.panel.querySelector<HTMLInputElement>('[data-el="mod-search"]')!;
+    this.modGridSnapEl = this.panel.querySelector<HTMLElement>('[data-el="mod-grid-snap"]')!;
+    this.modHeightStepEl = this.panel.querySelector<HTMLElement>('[data-el="mod-height-step"]')!;
+    this.modHeightValEl = this.panel.querySelector<HTMLElement>('[data-el="mod-y-val"]')!;
+    this.modListEl = this.panel.querySelector<HTMLElement>('[data-el="mod-list"]')!;
+    this.modStatusEl = this.panel.querySelector<HTMLElement>('[data-el="mod-status"]')!;
+    this.modCancelBtn = this.panel.querySelector<HTMLButtonElement>('[data-el="mod-cancel"]')!;
 
     this.keybindListEl = this.panel.querySelector<HTMLElement>('[data-el="keybind-list"]')!;
     this.hotkeyStatusEl = this.panel.querySelector<HTMLElement>('[data-el="hotkey-status"]')!;
@@ -231,6 +316,26 @@ export class DevPanel {
       callbacks.onSelectBuildPrefab('decor_glb', file);
     });
     this.renderBuildCatalog();
+
+    // Modular Building controls
+    this.modSearchInput.addEventListener('keydown', (e) => e.stopPropagation());
+    this.modSearchInput.addEventListener('input', () => {
+      this.modularSearchQuery = this.modSearchInput.value.trim().toLowerCase();
+      this.renderModularPieceList();
+    });
+    this.panel.querySelector('[data-el="mod-y-down"]')?.addEventListener('click', () => {
+      callbacks.onAdjustModularHeight(-1);
+    });
+    this.panel.querySelector('[data-el="mod-y-up"]')?.addEventListener('click', () => {
+      callbacks.onAdjustModularHeight(1);
+    });
+    this.panel.querySelector('[data-el="mod-y-reset"]')?.addEventListener('click', () => {
+      callbacks.onResetModularHeight();
+    });
+    this.modCancelBtn.addEventListener('click', () => callbacks.onCancelPlacement());
+    this.renderModularControls();
+    this.renderModularCategories();
+    this.renderModularPieceList();
 
     // Hotkey controls inside Dev Menu
     this.panel.querySelector('[data-el="reset-keys"]')?.addEventListener('click', () => {
@@ -324,6 +429,105 @@ export class DevPanel {
       this.buildStatusEl.textContent = 'Select a decor .glb or prefab to place.';
     }
     this.renderBuildCatalog();
+  }
+
+  setModularPlacementState(state: ModularPlacementState): void {
+    this.modularState = { ...state };
+    const sign = state.heightOffset >= 0 ? '+' : '';
+    this.modHeightValEl.textContent = `Y ${sign}${state.heightOffset.toFixed(1)}m`;
+    this.modCancelBtn.classList.toggle('hidden', state.activeAssetPath === null);
+    if (state.activeAssetPath) {
+      const entry = findModularAssetByPath(state.activeAssetPath);
+      const snapTxt = state.gridSize > 0 ? `${state.gridSize}m` : 'Free';
+      this.modStatusEl.textContent = `${entry?.label ?? 'Modular'} · Grid ${snapTxt} · Rot ${state.yawDeg}°`;
+    } else {
+      this.modStatusEl.textContent = 'Pick a modular piece to snap & place.';
+    }
+    this.renderModularControls();
+    this.renderModularPieceList();
+  }
+
+  private renderModularControls(): void {
+    this.modGridSnapEl.innerHTML = '';
+    for (const [val, lbl] of [
+      [2.0, '2m'],
+      [1.0, '1m'],
+      [0.5, '0.5m'],
+      [0, 'Off'],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mod-pill-btn${Math.abs(this.modularState.gridSize - val) < 0.01 ? ' active' : ''}`;
+      btn.textContent = lbl;
+      btn.addEventListener('click', () => this.callbacks.onSetModularGrid(val));
+      this.modGridSnapEl.appendChild(btn);
+    }
+
+    this.modHeightStepEl.innerHTML = '';
+    for (const [val, lbl] of [
+      [0.5, '0.5m'],
+      [1.0, '1m'],
+      [3.0, '3m Story'],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mod-pill-btn${Math.abs(this.modularState.heightStep - val) < 0.01 ? ' active' : ''}`;
+      btn.textContent = lbl;
+      btn.addEventListener('click', () => this.callbacks.onSetModularHeightStep(val));
+      this.modHeightStepEl.appendChild(btn);
+    }
+  }
+
+  private renderModularCategories(): void {
+    this.modCatTabsEl.innerHTML = '';
+    for (const cat of MODULAR_CATEGORIES) {
+      const count = MODULAR_CATALOG.filter((e) => e.category === cat.id).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mod-cat-btn${this.activeModularCat === cat.id ? ' active' : ''}`;
+      btn.textContent = `${cat.icon} ${cat.label} (${count})`;
+      btn.addEventListener('click', () => {
+        this.activeModularCat = cat.id;
+        this.renderModularCategories();
+        this.renderModularPieceList();
+      });
+      this.modCatTabsEl.appendChild(btn);
+    }
+  }
+
+  private renderModularPieceList(): void {
+    this.modListEl.innerHTML = '';
+    const q = this.modularSearchQuery;
+    const items = MODULAR_CATALOG.filter((item) => {
+      if (q.length > 0) {
+        return item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
+      }
+      return item.category === this.activeModularCat;
+    });
+
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'dev-hint';
+      empty.textContent = 'No modular pieces match that filter.';
+      this.modListEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isActive = this.modularState.activeAssetPath === item.assetPath;
+      btn.className = `mod-piece-btn${isActive ? ' active' : ''}`;
+      btn.title = `${item.id} (${item.size.map((n) => n.toFixed(2)).join('×')}m · pivot ${item.pivot})`;
+      btn.innerHTML = `
+        <span class="mod-piece-name">${item.label}</span>
+        <span class="mod-piece-dim">${item.size[0].toFixed(1)}×${item.size[1].toFixed(1)}×${item.size[2].toFixed(1)}m</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectModularPiece(item.assetPath);
+      });
+      this.modListEl.appendChild(btn);
+    }
   }
 
   updateSelection(info: EditorSelectionInfo): void {

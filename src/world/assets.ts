@@ -4,6 +4,8 @@ import { DOCK_DECK_Y } from './terrain.ts';
 import { getPbrMaterials } from './textures.ts';
 
 export const PLAYER_CAPSULE_RADIUS = 0.42;
+/** Normalized realistic human height (m) for the player_01.glb character rig (1.75–1.85 m). */
+export const PLAYER_TARGET_HEIGHT = 1.82;
 
 export interface PlayerMetrics {
   height: number;
@@ -12,6 +14,15 @@ export interface PlayerMetrics {
   doorHeight: number;
   doorWidth: number;
   ceilingHeight: number;
+}
+
+export interface BuildingClearanceReport {
+  fitsDoorHeight: boolean;
+  fitsDoorWidth: boolean;
+  fitsCeiling: boolean;
+  headroomAtDoor: number;
+  sideClearanceAtDoor: number;
+  headroomAtCeiling: number;
 }
 
 export function flatMat(
@@ -72,33 +83,40 @@ export function createPlayerRig(): PlayerRig {
   mantle.position.y = 1.38;
   body.add(mantle);
 
-  // Thick leather belt with Cool Forged Iron buckle & rivet
+  // Thick leather belt with Cool Forged Iron buckle & rivet (hidden by default for clean starting loadout)
   const belt = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.4), leatherMat);
   belt.position.y = 0.76;
+  belt.visible = false;
   body.add(belt);
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.06), pbr.coolForgedIron);
   buckle.position.set(0, 0.76, 0.21);
+  buckle.visible = false;
   body.add(buckle);
   const bucklePin = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 0), pbr.rivetIron);
   bucklePin.position.set(0, 0.76, 0.24);
+  bucklePin.visible = false;
   body.add(bucklePin);
 
-  // Leather pack + rolled burlap bedroll on back
+  // Leather pack + rolled burlap bedroll on back (hidden by default)
   const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.24), pbr.timberWeathered);
   pack.position.set(0, 1.08, -0.26);
+  pack.visible = false;
   body.add(pack);
   const packStrap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.07, 0.26), pbr.darkRustedIron);
   packStrap.position.set(0, 1.18, -0.26);
+  packStrap.visible = false;
   body.add(packStrap);
   const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.46, 8), pbr.burlapLinen);
   bedroll.rotation.z = Math.PI / 2;
   bedroll.position.set(0, 1.38, -0.26);
+  bedroll.visible = false;
   body.add(bedroll);
 
-  // Strapped Warm Oak & Cool Forged Iron hatchet on hip
+  // Strapped Warm Oak & Cool Forged Iron hatchet on hip (hidden by default)
   const hipAxe = new THREE.Group();
   hipAxe.position.set(-0.34, 0.74, -0.02);
   hipAxe.rotation.x = 0.35;
+  hipAxe.visible = false;
   const axeHaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.48, 8), pbr.timberWeathered);
   hipAxe.add(axeHaft);
   const axeHead = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.18), pbr.coolForgedIron);
@@ -108,6 +126,7 @@ export function createPlayerRig(): PlayerRig {
 
   const cloak = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.78, 0.08), cloakMat);
   cloak.position.set(0, 0.96, -0.21);
+  cloak.visible = false;
   body.add(cloak);
 
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), skinMat);
@@ -158,15 +177,13 @@ export function createPlayerRig(): PlayerRig {
 let cachedPlayerMetrics: PlayerMetrics | null = null;
 
 /**
- * Measures the actual player rig bounding box height (H) and combines with capsule radius (R)
- * to derive realistic walk-in building doorway & ceiling dimensions.
+ * Derives realistic walk-in building doorway & ceiling dimensions from the normalized
+ * player height (PLAYER_TARGET_HEIGHT ≈ 1.82 m) and capsule radius (R = 0.42 m),
+ * guaranteeing generous clearance for player_01.glb across all doors and interiors.
  */
 export function getPlayerMetrics(): PlayerMetrics {
   if (cachedPlayerMetrics) return cachedPlayerMetrics;
-  const probe = createPlayerRig();
-  probe.root.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(probe.root);
-  const height = Math.max(1.75, box.max.y - box.min.y); // ~1.86 m
+  const height = PLAYER_TARGET_HEIGHT; // 1.82 m (within 1.75–1.85 m target range)
   const radius = PLAYER_CAPSULE_RADIUS;
   const width = radius * 2; // 0.84 m
 
@@ -174,11 +191,33 @@ export function getPlayerMetrics(): PlayerMetrics {
     height,
     radius,
     width,
-    doorHeight: Number((height * 1.48).toFixed(2)), // ~2.75 m (1.4x–1.5x H)
-    doorWidth: Number((width * 2.75).toFixed(2)), // ~2.31 m (2.5x–3x player width)
-    ceilingHeight: Number((height * 2.25).toFixed(2)), // ~4.19 m (2x–2.5x H for 3rd-person camera)
+    doorHeight: Math.max(2.75, Number((height * 1.52).toFixed(2))), // ~2.77 m (~1.52x H)
+    doorWidth: Math.max(2.31, Number((width * 2.75).toFixed(2))), // ~2.31 m (2.75x capsule width)
+    ceilingHeight: Math.max(4.2, Number((height * 2.32).toFixed(2))), // ~4.22 m (comfortable 3rd-person camera)
   };
   return cachedPlayerMetrics;
+}
+
+/**
+ * Verifies that a loaded player model's measured Box3 dimensions clear all modular
+ * doorways and ceilings comfortably.
+ */
+export function checkBuildingClearance(
+  measuredHeight: number,
+  measuredStandingWidth: number,
+): BuildingClearanceReport {
+  const m = getPlayerMetrics();
+  const headroomAtDoor = Number((m.doorHeight - measuredHeight).toFixed(2));
+  const sideClearanceAtDoor = Number((m.doorWidth - measuredStandingWidth).toFixed(2));
+  const headroomAtCeiling = Number((m.ceilingHeight - measuredHeight).toFixed(2));
+  return {
+    fitsDoorHeight: headroomAtDoor >= 0.45,
+    fitsDoorWidth: sideClearanceAtDoor >= 0.5,
+    fitsCeiling: headroomAtCeiling >= 1.5,
+    headroomAtDoor,
+    sideClearanceAtDoor,
+    headroomAtCeiling,
+  };
 }
 
 export interface LocalBoxSpec {
@@ -705,43 +744,47 @@ export function createLandmarkBuilding(type: LandmarkType): BuildingBuildResult 
   };
 
   if (type === 'inn') {
-    const w = 12.4;
-    const d = 9.4;
-    const wallH = ceilH + 0.35; // Generous ~4.55m tavern ceiling!
+    // Spacious Idlewood Inn Great Room (14m x 11m) with dedicated open East Tavern Bar,
+    // hearth & large rug spawn hall (no bedroom clutter on ground floor), and West-wall
+    // interior staircase climbing to an upstairs hallway with Player Room doors.
+    const w = 14.0;
+    const d = 11.0;
+    const wallH = ceilH + 1.18; // Generous ~5.40m hall ceiling for upstairs hallway clearance
     const hw = w * 0.5;
     const hd = d * 0.5;
+    const upstairsY = floorY + 2.65;
 
     addFloorAndPlinth(w, d, pbr.timberFloor);
 
     // Front wall (+Z): wide proportional doorway + 2 large recessed see-through windows
     addSegmentedWall(group, cameraOccluders, localColliders, 'x', hd, w, wallH, floorY, wallThick, pbr.limePlaster, [
-      { center: -3.8, width: 1.7, bottom: 1.15, top: 2.65, isWindow: true },
+      { center: -4.2, width: 1.85, bottom: 1.15, top: 2.65, isWindow: true },
       { center: 0, width: doorW, bottom: 0, top: doorH, isWindow: false },
-      { center: 3.8, width: 1.7, bottom: 1.15, top: 2.65, isWindow: true },
+      { center: 4.2, width: 1.85, bottom: 1.15, top: 2.65, isWindow: true },
     ]);
-    // Back wall (-Z): 2 windows flanking the indoor hearth
+    // Back wall (-Z): tavern bar window on East side; solid plaster behind fireplace & upstairs room door
     addSegmentedWall(group, cameraOccluders, localColliders, 'x', -hd, w, wallH, floorY, wallThick, pbr.limePlaster, [
-      { center: -3.6, width: 1.6, bottom: 1.2, top: 2.6, isWindow: true },
-      { center: 3.6, width: 1.6, bottom: 1.2, top: 2.6, isWindow: true },
+      { center: 4.55, width: 1.8, bottom: 1.95, top: 3.35, isWindow: true },
     ]);
-    // Left (-X) & Right (+X) walls with windows
+    // Left (-X) wall: elevated stairwell window illuminating the West-wall interior staircase
     addSegmentedWall(group, cameraOccluders, localColliders, 'z', -hw, d, wallH, floorY, wallThick, pbr.limePlaster, [
-      { center: 0, width: 1.8, bottom: 1.2, top: 2.65, isWindow: true },
+      { center: 1.1, width: 1.8, bottom: 2.35, top: 3.75, isWindow: true },
     ]);
+    // Right (+X) wall: broad tavern window illuminating the open bar & seating area
     addSegmentedWall(group, cameraOccluders, localColliders, 'z', hw, d, wallH, floorY, wallThick, pbr.limePlaster, [
-      { center: 0, width: 1.8, bottom: 1.2, top: 2.65, isWindow: true },
+      { center: 0.8, width: 2.1, bottom: 1.2, top: 2.65, isWindow: true },
     ]);
 
     addTimberFrameAndRafters(group, w, d, wallH, floorY);
 
-    // Grand steep thatched gable roof + decorative upper dormer silhouette
-    const roof = createGableRoof(w + 0.4, d + 0.4, 3.6, pbr.thatchRoof, pbr.limePlaster);
+    // Grand steep thatched gable roof
+    const roof = createGableRoof(w + 0.4, d + 0.4, 3.8, pbr.thatchRoof, pbr.limePlaster);
     roof.position.y = floorY + wallH;
     group.add(roof);
     cameraOccluders.push(roof);
 
     // Front porch overhang
-    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.5, 0.18, 1.8), pbr.warmTileRoof);
+    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.6, 0.18, 1.8), pbr.warmTileRoof);
     porchRoof.position.set(0, floorY + doorH + 0.65, hd + 0.85);
     porchRoof.rotation.x = 0.22;
     group.add(porchRoof);
@@ -756,62 +799,87 @@ export function createLandmarkBuilding(type: LandmarkType): BuildingBuildResult 
     group.add(frontDoor.pivot);
     doors.push(frontDoor);
 
-    // Stone hearth fireplace inside against the back wall (-Z) + tall chimney through roof
-    const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 1.1), pbr.roughStoneDark);
-    hearthBase.position.set(0, floorY + 1.1, -hd + 0.6);
+    // 1. Grand Stone Hearth Fireplace (North wall, aligned with Great Room rug)
+    const hearthX = -1.2;
+    const hearthZ = -hd + 0.68;
+    const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.55, 1.2), pbr.roughStoneDark);
+    hearthBase.position.set(hearthX, floorY + 1.275, hearthZ);
     group.add(hearthBase);
-    localColliders.push({ lx: 0, lz: -hd + 0.6, hx: 1.25, hz: 0.6 });
+    localColliders.push({ lx: hearthX, lz: hearthZ, hx: 1.65, hz: 0.68 });
 
-    const chimney = new THREE.Mesh(new THREE.BoxGeometry(1.3, 6.2, 1.2), pbr.roughStoneDark);
-    chimney.position.set(0, floorY + wallH + 1.3, -hd + 0.6);
-    group.add(chimney);
+    // Raised stone hearth apron & thick Warm Oak mantle beam
+    const hearthApron = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.16, 1.75), pbr.roughStone);
+    hearthApron.position.set(hearthX, floorY + 0.08, hearthZ + 0.25);
+    group.add(hearthApron);
+    const mantleBeam = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.24, 0.42), pbr.timberDark);
+    mantleBeam.position.set(hearthX, floorY + 2.15, hearthZ + 0.58);
+    group.add(mantleBeam);
+    for (const rx of [-1.45, 0, 1.45]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.26, 0.16), pbr.darkRustedIron);
+      bracket.position.set(hearthX + rx, floorY + 1.94, hearthZ + 0.64);
+      group.add(bracket);
+    }
+
+    // Firebox logs, Forged Iron grate bars, cauldron & dual animated flames + warm firelight
+    for (const logAng of [-0.3, 0.35]) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 1.1, 8), pbr.treeBark);
+      log.rotation.z = Math.PI / 2;
+      log.rotation.y = logAng;
+      log.position.set(hearthX, floorY + 0.28, hearthZ + 0.52);
+      group.add(log);
+    }
+    const grate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.45), pbr.darkRustedIron);
+    grate.position.set(hearthX, floorY + 0.2, hearthZ + 0.55);
+    group.add(grate);
 
     const hearthFlame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.38, 0.85, 5),
+      new THREE.ConeGeometry(0.46, 0.98, 6),
       flatMat('#ff7a22', { emissive: '#ff5200', emissiveIntensity: 1.0 }),
     );
-    hearthFlame.position.set(0, floorY + 0.72, -hd + 1.1);
+    hearthFlame.position.set(hearthX - 0.12, floorY + 0.72, hearthZ + 0.58);
     group.add(hearthFlame);
     flameMeshes.push(hearthFlame);
 
-    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 6), pbr.hammeredIron);
-    pot.position.set(0, floorY + 1.05, -hd + 1.12);
+    const hearthFlame2 = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 0.74, 5),
+      flatMat('#ffbe44', { emissive: '#ff8a18', emissiveIntensity: 1.0 }),
+    );
+    hearthFlame2.position.set(hearthX + 0.28, floorY + 0.62, hearthZ + 0.6);
+    group.add(hearthFlame2);
+    flameMeshes.push(hearthFlame2);
+
+    const hearthLight = new THREE.PointLight('#ff9a3c', 7.4, 16, 1.6);
+    hearthLight.position.set(hearthX, floorY + 1.25, hearthZ + 1.15);
+    group.add(hearthLight);
+
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), pbr.hammeredIron);
+    pot.position.set(hearthX, floorY + 1.15, hearthZ + 0.65);
     group.add(pot);
 
-    // Woven tavern rug in center hall
-    const rug = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.04, 3.0), pbr.makeFabricMat('#8a3834'));
-    rug.position.set(0, floorY + 0.02, 0.4);
-    group.add(rug);
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(1.65, 6.8, 1.25), pbr.roughStoneDark);
+    chimney.position.set(hearthX, floorY + wallH + 1.1, hearthZ);
+    group.add(chimney);
 
-    // Inn Bedroom Alcove (West interior side): Real Bed (Warm Oak + Burlap Linen) + Riveted Storage Chest
-    const bedX = -4.2;
-    const bedZ = -2.4;
-    const bed = new THREE.Group();
-    bed.position.set(bedX, floorY, bedZ);
-    const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.48, 2.45), pbr.timberDark);
-    bedFrame.position.y = 0.24;
-    bed.add(bedFrame);
-    const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.25, 0.22), pbr.oakDoorPlanks);
-    headboard.position.set(0, 0.62, -1.16);
-    bed.add(headboard);
-    const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.28, 2.25), pbr.burlapLinen);
-    mattress.position.y = 0.58;
-    bed.add(mattress);
-    const quilt = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.3, 1.55), pbr.makeFabricMat('#7d3535'));
-    quilt.position.set(0, 0.6, 0.32);
-    bed.add(quilt);
-    const pillow = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.2, 0.5), pbr.makeFabricMat('#c9c0a8'));
-    pillow.position.set(0, 0.76, -0.78);
-    bed.add(pillow);
-    group.add(bed);
-    localColliders.push({ lx: bedX, lz: bedZ, hx: 1.0, hz: 1.28 });
+    // 2. Large Woven Great Room Rug (5.6m x 4.2m) — spacious, uncluttered multi-player spawn hall!
+    const rugBorder = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 0.03, 4.2),
+      pbr.burlapLinen,
+    );
+    rugBorder.position.set(-1.2, floorY + 0.015, 0.2);
+    group.add(rugBorder);
+    const rugInner = new THREE.Mesh(
+      new THREE.BoxGeometry(5.08, 0.036, 3.68),
+      pbr.makeFabricMat('#8a3834'),
+    );
+    rugInner.position.set(-1.2, floorY + 0.02, 0.2);
+    group.add(rugInner);
 
-    // Inn Storage Chest with chunky Cool Forged Iron bands & oversized 3D rivets
-    const chestX = -4.3;
-    const chestZ = 1.6;
+    // 3. Inn Storage Chest neatly tucked along the South-West front wall (zero walkway obstruction!)
+    const chestX = -3.4;
+    const chestZ = 4.65;
     const chest = new THREE.Group();
     chest.position.set(chestX, floorY, chestZ);
-    chest.rotation.y = Math.PI / 2;
+    chest.rotation.y = Math.PI;
     const chestBase = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.64, 0.84), pbr.timberWeathered);
     chestBase.position.y = 0.32;
     chest.add(chestBase);
@@ -841,49 +909,197 @@ export function createLandmarkBuilding(type: LandmarkType): BuildingBuildResult 
     lidPivot.add(clasp);
     chest.add(lidPivot);
     group.add(chest);
-    localColliders.push({ lx: chestX, lz: chestZ, hx: 0.52, hz: 0.74 });
+    localColliders.push({ lx: chestX, lz: chestZ, hx: 0.72, hz: 0.48 });
 
     let chestLidOpen = false;
     let chestLidAngle = 0;
 
-    // Tavern Bar Counter & Shelving on the East side (placeable surfaces for tankards/decor!)
-    const barCounter = createCounter(3.8, 1.08, 0.9);
-    barCounter.position.set(3.4, floorY, -1.6);
+    // 4. Dedicated Open Tavern Bar & Innkeeper Area (East side — 100% clear, no stairs blocking view/path!)
+    const barCounter = createCounter(3.8, 1.08, 0.88);
+    barCounter.position.set(4.55, floorY, -1.95);
     group.add(barCounter);
     placeableSurfaces.push(barCounter);
-    localColliders.push({ lx: 3.4, lz: -1.6, hx: 1.95, hz: 0.5 });
+    localColliders.push({ lx: 4.55, lz: -1.95, hx: 1.95, hz: 0.48 });
 
-    const tavernShelf = createWallShelf(2.6, ['#7e4c28', '#528a58', '#99403c', '#d8c798']);
-    tavernShelf.position.set(3.4, floorY, -hd + 0.45);
+    // Wooden tankards on the bar top
+    for (const mx of [3.5, 4.15, 5.45]) {
+      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.22, 8), pbr.timberWeathered);
+      mug.position.set(mx, floorY + 1.19, -1.92);
+      group.add(mug);
+    }
+
+    const tavernShelf = createWallShelf(3.0, ['#7e4c28', '#528a58', '#99403c', '#d8c798']);
+    tavernShelf.position.set(4.55, floorY, -hd + 0.45);
     group.add(tavernShelf);
 
-    // Tavern dining table in southeast corner (placeable surface for tankards/candles!)
-    const table = createCounter(2.2, 0.84, 1.15);
-    table.position.set(3.5, floorY, 1.9);
-    group.add(table);
-    placeableSurfaces.push(table);
-    localColliders.push({ lx: 3.5, lz: 1.9, hx: 1.15, hz: 0.62 });
+    // Ale keg tucked cleanly in the North-East corner behind the bar
+    const barKeg = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.34, 0.88, 10), pbr.timberWeathered);
+    barKeg.position.set(6.28, floorY + 0.44, -4.65);
+    group.add(barKeg);
+    for (const by of [0.22, 0.66]) {
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.022, 6, 10), pbr.coolForgedIron);
+      hoop.rotation.x = Math.PI / 2;
+      hoop.position.set(6.28, floorY + by, -4.65);
+      group.add(hoop);
+    }
+    localColliders.push({ lx: 6.28, lz: -4.65, hx: 0.42, hz: 0.42 });
 
-    addInteriorLantern(-2.8, floorY + wallH - 0.6, 0, 5.5);
-    addInteriorLantern(2.8, floorY + wallH - 0.6, 0, 5.5);
+    // 5. Relocated Interior Staircase flush against the West Wall (lx: -6.82..-5.32, South -> North)
+    // leading cleanly up to an Upstairs Hallway Gallery with framed Player Room doors!
+    const stairGroup = new THREE.Group();
+    const stepCount = 10;
+    const stairZStart = 3.25;
+    const stairZEnd = -1.2;
+    const stairX = -6.07;
+    const stairW = 1.5;
+    const stepRise = 2.65 / stepCount;
+    const stepRun = (stairZStart - stairZEnd) / stepCount;
+
+    for (let s = 0; s < stepCount; s++) {
+      const topY = floorY + (s + 1) * stepRise;
+      const cz = stairZStart - (s + 0.5) * stepRun;
+      // Solid riser-to-floor or thick oak carriage tread so steps look architectural & never float
+      const riserH = Math.min(topY - floorY, stepRise + 0.16);
+      const tread = new THREE.Mesh(new THREE.BoxGeometry(stairW, riserH, stepRun + 0.04), pbr.timberWeathered);
+      tread.position.set(stairX, topY - riserH * 0.5, cz);
+      stairGroup.add(tread);
+    }
+    // Under-stair dark oak side stringer & solid wainscot panel along inner edge (lx = -5.32)
+    const stairSlopeLen = Math.hypot(stairZStart - stairZEnd, 2.65);
+    const stairSlopeAngle = Math.atan2(2.65, stairZStart - stairZEnd);
+    const innerRail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, stairSlopeLen + 0.25), pbr.timberDark);
+    innerRail.position.set(-5.32, floorY + 1.325 + 0.88, (stairZStart + stairZEnd) * 0.5);
+    innerRail.rotation.x = stairSlopeAngle;
+    stairGroup.add(innerRail);
+
+    const innerStringer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, stairSlopeLen + 0.15), pbr.timberDark);
+    innerStringer.position.set(-5.32, floorY + 1.325 - 0.1, (stairZStart + stairZEnd) * 0.5);
+    innerStringer.rotation.x = stairSlopeAngle;
+    stairGroup.add(innerStringer);
+
+    for (let b = 0; b <= 5; b++) {
+      const f = b / 5;
+      const bz = stairZStart - f * (stairZStart - stairZEnd);
+      const by = floorY + f * 2.65;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.92, 0.1), pbr.timberDark);
+      post.position.set(-5.32, by + 0.46, bz);
+      stairGroup.add(post);
+    }
+    group.add(stairGroup);
+    // Slim inner rail collider keeps players entering cleanly from the open South bottom (lz > 3.35)
+    localColliders.push({ lx: -5.28, lz: 0.95, hx: 0.08, hz: 2.15 });
+
+    // 6. Upstairs Hallway Gallery (NW upper landing, y = upstairsY, overlooking the Great Room)
+    const hallMinX = -6.82;
+    const hallMaxX = -3.45;
+    const hallMinZ = -5.28;
+    const hallMaxZ = -1.2;
+    const hallW = hallMaxX - hallMinX;
+    const hallD = hallMaxZ - hallMinZ;
+    const hallCx = (hallMinX + hallMaxX) * 0.5;
+    const hallCz = (hallMinZ + hallMaxZ) * 0.5;
+
+    const hallDeck = new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.18, hallD), pbr.timberFloor);
+    hallDeck.position.set(hallCx, upstairsY - 0.09, hallCz);
+    group.add(hallDeck);
+    placeableSurfaces.push(hallDeck);
+
+    // Sturdy Warm Oak support posts & beam beneath the gallery corner
+    for (const [px, pz] of [
+      [-3.56, -1.32],
+      [-3.56, -5.15],
+    ] as const) {
+      const supportPost = new THREE.Mesh(new THREE.BoxGeometry(0.24, upstairsY - floorY, 0.24), pbr.timberDark);
+      supportPost.position.set(px, floorY + (upstairsY - floorY) * 0.5, pz);
+      group.add(supportPost);
+    }
+    localColliders.push({ lx: -3.56, lz: -1.32, hx: 0.18, hz: 0.18 });
+
+    const galleryBeam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, hallD), pbr.timberDark);
+    galleryBeam.position.set(-3.56, upstairsY - 0.2, hallCz);
+    group.add(galleryBeam);
+
+    // Balcony railing along the East edge (lx = -3.52) and South-East edge (lz = -1.26, lx: -5.32..-3.52)
+    const eastTopRail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, hallD), pbr.timberDark);
+    eastTopRail.position.set(-3.52, upstairsY + 0.92, hallCz);
+    group.add(eastTopRail);
+    for (let i = 0; i <= 4; i++) {
+      const rz = hallMinZ + 0.15 + (i / 4) * (hallD - 0.3);
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), pbr.timberWeathered);
+      bal.position.set(-3.52, upstairsY + 0.46, rz);
+      group.add(bal);
+    }
+    const southBalW = hallMaxX - -5.32;
+    const southTopRail = new THREE.Mesh(new THREE.BoxGeometry(southBalW, 0.1, 0.11), pbr.timberDark);
+    southTopRail.position.set((-5.32 + hallMaxX) * 0.5, upstairsY + 0.92, -1.26);
+    group.add(southTopRail);
+    for (let i = 0; i <= 2; i++) {
+      const rx = -5.22 + (i / 2) * (southBalW - 0.2);
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), pbr.timberWeathered);
+      bal.position.set(rx, upstairsY + 0.46, -1.26);
+      group.add(bal);
+    }
+
+    // Helper to build framed Warm Oak Player Room Doors along the upstairs hallway
+    const addUpstairsRoomDoor = (px: number, pz: number, rotY: number) => {
+      const doorGrp = new THREE.Group();
+      doorGrp.position.set(px, upstairsY, pz);
+      doorGrp.rotation.y = rotY;
+      const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.22, 0.18), pbr.timberDark);
+      frameL.position.set(-0.62, 1.11, 0);
+      const frameR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.22, 0.18), pbr.timberDark);
+      frameR.position.set(0.62, 1.11, 0);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.18, 0.2), pbr.timberDark);
+      lintel.position.set(0, 2.24, 0);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.12, 2.12, 0.1), pbr.oakDoorPlanks);
+      leaf.position.set(0, 1.06, -0.02);
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), pbr.coolForgedIron);
+      handle.position.set(0.38, 0.98, 0.06);
+      const plaque = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.14, 0.04),
+        flatMat('#b89042', { roughness: 0.62, metalness: 0.55 }),
+      );
+      plaque.position.set(0, 1.62, 0.05);
+      doorGrp.add(frameL, frameR, lintel, leaf, handle, plaque);
+      for (const hy of [0.45, 1.65]) {
+        const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.07, 0.04), pbr.darkRustedIron);
+        hinge.position.set(-0.42, hy, 0.05);
+        doorGrp.add(hinge);
+      }
+      group.add(doorGrp);
+    };
+
+    // Room 101 (North upper wall — Player Room rest interactable) & Room 102 (West upper wall)
+    const room1DoorX = -5.1;
+    const room1DoorZ = -hd + 0.24;
+    addUpstairsRoomDoor(room1DoorX, room1DoorZ, 0);
+    addUpstairsRoomDoor(-hw + 0.24, -3.2, Math.PI / 2);
+
+    // Warm upstairs hallway lantern lighting the room doors
+    const upstairsLight = new THREE.PointLight('#ffca74', 3.4, 9, 1.8);
+    upstairsLight.position.set(-5.1, upstairsY + 2.1, -3.2);
+    group.add(upstairsLight);
+
+    addInteriorLantern(-1.4, floorY + wallH - 0.85, 0.4, 6.2);
+    addInteriorLantern(3.8, floorY + wallH - 0.85, 0.2, 6.0);
 
     const sign = createShopSignpost('#f0b63a', 'inn');
-    sign.position.set(-4.0, 0, hd + 1.6);
+    sign.position.set(-4.6, 0, hd + 1.6);
     group.add(sign);
 
     enableShadows(group);
-    featureLocals.cooking_hearth = new THREE.Vector3(0, floorY + 1.1, -hd + 1.5);
+    featureLocals.cooking_hearth = new THREE.Vector3(hearthX, floorY + 1.1, hearthZ + 1.25);
 
     return {
       group,
       footprintHalfSize: { hx: hw + 0.35, hz: hd + 0.35 },
       localColliders,
       doors,
-      chimneyTopLocal: new THREE.Vector3(0, floorY + wallH + 4.4, -hd + 0.6),
+      chimneyTopLocal: new THREE.Vector3(hearthX, floorY + wallH + 4.4, hearthZ),
       flameMeshes,
       frontDoorLocal: new THREE.Vector3(0, floorY + 1.1, hd + 1.5),
       featureLocals,
-      innBedLocal: new THREE.Vector3(bedX, floorY + 1.1, bedZ),
+      innBedLocal: new THREE.Vector3(room1DoorX, upstairsY + 1.1, room1DoorZ + 0.42),
       innChestLocal: new THREE.Vector3(chestX, floorY + 1.1, chestZ),
       setChestLidOpen: (open: boolean) => {
         chestLidOpen = open;

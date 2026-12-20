@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { PlayerVitals } from '../player/playerController.ts';
 import type { ActivePrompt } from '../systems/interactionSystem.ts';
+import type { FloatingCombatText } from '../systems/types.ts';
+import type { QuestTrackerView } from '../systems/questSystem.ts';
+import type { SavedSkillState } from '../systems/saveSystem.ts';
 import { keybindManager } from '../systems/keybindManager.ts';
 import { ChatLogPanel, type LogTone } from './chatLogPanel.ts';
 
@@ -9,23 +12,28 @@ export type { LogTone };
 export interface SkillEntry {
   name: string;
   level: number;
+  xp: number;
   icon: string;
 }
 
 const INITIAL_SKILLS: SkillEntry[] = [
-  { name: 'Mining', level: 1, icon: '⛏' },
-  { name: 'Woodworking', level: 1, icon: '🪓' },
-  { name: 'Fishing', level: 1, icon: '🎣' },
-  { name: 'Farming', level: 1, icon: '🌾' },
-  { name: 'Blacksmithing', level: 1, icon: '🔨' },
-  { name: 'Leatherworking', level: 1, icon: '🛡' },
-  { name: 'Tailoring', level: 1, icon: '🧵' },
-  { name: 'Cooking', level: 1, icon: '🍲' },
-  { name: 'Apothecary', level: 1, icon: '⚗' },
-  { name: 'Combat', level: 1, icon: '⚔' },
-  { name: 'Archery', level: 1, icon: '🏹' },
-  { name: 'Magic', level: 1, icon: '✨' },
+  { name: 'Mining', level: 1, xp: 0, icon: '⛏' },
+  { name: 'Woodworking', level: 1, xp: 0, icon: '🪓' },
+  { name: 'Fishing', level: 1, xp: 0, icon: '🎣' },
+  { name: 'Farming', level: 1, xp: 0, icon: '🌾' },
+  { name: 'Blacksmithing', level: 1, xp: 0, icon: '🔨' },
+  { name: 'Leatherworking', level: 1, xp: 0, icon: '🛡' },
+  { name: 'Tailoring', level: 1, xp: 0, icon: '🧵' },
+  { name: 'Cooking', level: 1, xp: 0, icon: '🍲' },
+  { name: 'Apothecary', level: 1, xp: 0, icon: '⚗' },
+  { name: 'Combat', level: 1, xp: 0, icon: '⚔' },
+  { name: 'Archery', level: 1, xp: 0, icon: '🏹' },
+  { name: 'Magic', level: 1, xp: 0, icon: '✨' },
 ];
+
+function xpRequiredForLevel(level: number): number {
+  return 50 + (level - 1) * 45;
+}
 
 export interface HudCallbacks {
   onToggleInventory: () => void;
@@ -44,6 +52,12 @@ export class HudManager {
   private readonly stamText: HTMLElement;
   private readonly manaFill: HTMLElement;
   private readonly manaText: HTMLElement;
+  private readonly charNameEl: HTMLElement;
+  private readonly coinsEl: HTMLElement;
+  private readonly questTrackerEl: HTMLElement;
+  private readonly questTitleEl: HTMLElement;
+  private readonly questStepEl: HTMLElement;
+  private readonly questObjEl: HTMLElement;
   private readonly zoneNameEl: HTMLElement;
   private readonly coordsEl: HTMLElement;
   private readonly promptEl: HTMLElement;
@@ -61,6 +75,15 @@ export class HudManager {
   private readonly skills: SkillEntry[] = INITIAL_SKILLS.map((s) => ({ ...s }));
   private lastZoneText = '';
   private readonly callbacks: HudCallbacks;
+  private readonly floatingLayer: HTMLElement;
+  private readonly floatingTexts: Array<{
+    el: HTMLElement;
+    worldPos: THREE.Vector3;
+    age: number;
+    duration: number;
+    driftX: number;
+  }> = [];
+  private readonly tmpFloatVec = new THREE.Vector3();
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.callbacks = callbacks;
@@ -68,29 +91,43 @@ export class HudManager {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
     this.root.innerHTML = `
-      <!-- Top-Left: Vitals & 3 Valheim-style empty food buff slots -->
-      <div class="hud-vitals-panel">
-        <div class="vitals-bars">
-          <div class="vital-row">
-            <span class="vital-label">HP</span>
-            <div class="vital-track"><div class="vital-fill vital-hp" data-el="hp-fill"></div></div>
-            <span class="vital-value" data-el="hp-text">100 / 100</span>
+      <!-- Top-Left: Character Banner, Vitals & Active Quest Tracker -->
+      <div class="hud-top-left">
+        <div class="hud-vitals-panel">
+          <div class="hud-char-bar">
+            <span class="hud-char-name" data-el="char-name">Adventurer</span>
+            <span class="hud-coins" data-el="coins">🪙 0g</span>
           </div>
-          <div class="vital-row">
-            <span class="vital-label">STA</span>
-            <div class="vital-track"><div class="vital-fill vital-stamina" data-el="stam-fill"></div></div>
-            <span class="vital-value" data-el="stam-text">100 / 100</span>
+          <div class="vitals-bars">
+            <div class="vital-row">
+              <span class="vital-label">HP</span>
+              <div class="vital-track"><div class="vital-fill vital-hp" data-el="hp-fill"></div></div>
+              <span class="vital-value" data-el="hp-text">100 / 100</span>
+            </div>
+            <div class="vital-row">
+              <span class="vital-label">STA</span>
+              <div class="vital-track"><div class="vital-fill vital-stamina" data-el="stam-fill"></div></div>
+              <span class="vital-value" data-el="stam-text">100 / 100</span>
+            </div>
+            <div class="vital-row">
+              <span class="vital-label">MP</span>
+              <div class="vital-track"><div class="vital-fill vital-mana" data-el="mana-fill"></div></div>
+              <span class="vital-value" data-el="mana-text">100 / 100</span>
+            </div>
           </div>
-          <div class="vital-row">
-            <span class="vital-label">MP</span>
-            <div class="vital-track"><div class="vital-fill vital-mana" data-el="mana-fill"></div></div>
-            <span class="vital-value" data-el="mana-text">100 / 100</span>
+          <div class="food-slots" title="Food Buff Slots (Empty)">
+            <div class="food-slot" aria-label="Empty food buff slot 1"><span>✦</span></div>
+            <div class="food-slot" aria-label="Empty food buff slot 2"><span>✦</span></div>
+            <div class="food-slot" aria-label="Empty food buff slot 3"><span>✦</span></div>
           </div>
         </div>
-        <div class="food-slots" title="Food Buff Slots (Empty)">
-          <div class="food-slot" aria-label="Empty food buff slot 1"><span>✦</span></div>
-          <div class="food-slot" aria-label="Empty food buff slot 2"><span>✦</span></div>
-          <div class="food-slot" aria-label="Empty food buff slot 3"><span>✦</span></div>
+
+        <div class="quest-tracker" data-el="quest-tracker">
+          <div class="quest-tracker-header">
+            <span class="quest-tracker-title" data-el="quest-title">Welcome to Idlewood</span>
+            <span class="quest-tracker-step" data-el="quest-step">Step 1 / 4</span>
+          </div>
+          <div class="quest-tracker-obj" data-el="quest-obj"></div>
         </div>
       </div>
 
@@ -147,6 +184,12 @@ export class HudManager {
     this.stamText = this.q('[data-el="stam-text"]');
     this.manaFill = this.q('[data-el="mana-fill"]');
     this.manaText = this.q('[data-el="mana-text"]');
+    this.charNameEl = this.q('[data-el="char-name"]');
+    this.coinsEl = this.q('[data-el="coins"]');
+    this.questTrackerEl = this.q('[data-el="quest-tracker"]');
+    this.questTitleEl = this.q('[data-el="quest-title"]');
+    this.questStepEl = this.q('[data-el="quest-step"]');
+    this.questObjEl = this.q('[data-el="quest-obj"]');
     this.zoneNameEl = this.q('[data-el="zone-name"]');
     this.coordsEl = this.q('[data-el="coords"]');
     this.promptEl = this.q('[data-el="prompt"]');
@@ -163,6 +206,10 @@ export class HudManager {
     this.chatLog = new ChatLogPanel(this.root, {
       onChatFocusChange: (focused) => this.callbacks.onChatFocusChange(focused),
     });
+
+    this.floatingLayer = document.createElement('div');
+    this.floatingLayer.className = 'floating-combat-layer';
+    this.root.appendChild(this.floatingLayer);
 
     this.renderSkills();
     this.syncKeybindLabels();
@@ -197,6 +244,7 @@ export class HudManager {
     const right = keybindManager.getLabel('moveRight');
     const sprint = keybindManager.getLabel('sprint');
     const jump = keybindManager.getLabel('jump');
+    const block = keybindManager.getLabel('block');
     const chat = keybindManager.getLabel('chatFocus');
 
     this.q('[data-key="inventory"]').textContent = invK;
@@ -205,25 +253,89 @@ export class HudManager {
     this.promptKeyEl.textContent = intK;
 
     this.controlsLine1.innerHTML = `<kbd>${fwd}${left}${back}${right}</kbd> Move · <kbd>${sprint}</kbd> Sprint · <kbd>${jump}</kbd> Jump`;
-    this.controlsLine2.innerHTML = `<kbd>${intK}</kbd> Interact · <kbd>${chat}</kbd> Chat · <kbd>RMB</kbd> Orbit`;
+    this.controlsLine2.innerHTML = `<kbd>LMB</kbd> Attack · <kbd>RMB</kbd>/<kbd>${block}</kbd> Block · <kbd>${intK}</kbd> Use · <kbd>${chat}</kbd> Chat`;
   }
 
   private renderSkills(): void {
     const grid = this.q('[data-el="skills-grid"]');
     grid.innerHTML = '';
     for (const sk of this.skills) {
+      const nextXp = xpRequiredForLevel(sk.level);
+      const pct = Math.min(100, Math.round((sk.xp / nextXp) * 100));
       const card = document.createElement('div');
       card.className = 'skill-card';
+      card.title = `${sk.name}: ${sk.xp} / ${nextXp} XP`;
       card.innerHTML = `
         <div class="skill-card-top">
           <span class="skill-icon">${sk.icon}</span>
           <span class="skill-name">${sk.name}</span>
           <span class="skill-level">Lv ${sk.level}</span>
         </div>
-        <div class="skill-xp-track"><div class="skill-xp-fill" style="width: 0%"></div></div>
+        <div class="skill-xp-track"><div class="skill-xp-fill" style="width: ${pct}%"></div></div>
       `;
       grid.appendChild(card);
     }
+  }
+
+  setHudVisible(visible: boolean): void {
+    this.root.classList.toggle('hidden', !visible);
+  }
+
+  setCharacterInfo(name: string, coins: number): void {
+    this.charNameEl.textContent = name;
+    this.coinsEl.textContent = `🪙 ${coins}g`;
+  }
+
+  updateQuestTracker(view: QuestTrackerView): void {
+    this.questTitleEl.textContent = view.title;
+    this.questStepEl.textContent = view.stepText;
+    this.questObjEl.textContent = view.objective;
+    this.questTrackerEl.classList.toggle('is-complete', view.completed);
+  }
+
+  awardSkillXp(skillName: string, amount: number): { leveledUp: boolean; newLevel: number } {
+    const sk = this.skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+    if (!sk || amount <= 0) return { leveledUp: false, newLevel: 1 };
+
+    sk.xp += Math.floor(amount);
+    let leveledUp = false;
+    while (sk.xp >= xpRequiredForLevel(sk.level)) {
+      sk.xp -= xpRequiredForLevel(sk.level);
+      sk.level += 1;
+      leveledUp = true;
+    }
+    this.renderSkills();
+    return { leveledUp, newLevel: sk.level };
+  }
+
+  exportSkillsState(): Record<string, SavedSkillState> {
+    const out: Record<string, SavedSkillState> = {};
+    for (const sk of this.skills) {
+      out[sk.name] = { level: sk.level, xp: sk.xp };
+    }
+    return out;
+  }
+
+  loadSkillsState(saved: Record<string, SavedSkillState>): void {
+    for (const sk of this.skills) {
+      const s = saved[sk.name];
+      if (s && typeof s.level === 'number' && typeof s.xp === 'number') {
+        sk.level = Math.max(1, Math.floor(s.level));
+        sk.xp = Math.max(0, Math.floor(s.xp));
+      } else {
+        sk.level = 1;
+        sk.xp = 0;
+      }
+    }
+    this.renderSkills();
+  }
+
+  resetSkills(): void {
+    for (const sk of this.skills) {
+      sk.level = 1;
+      sk.xp = 0;
+    }
+    this.renderSkills();
   }
 
   isSkillsOpen(): boolean {
@@ -307,5 +419,53 @@ export class HudManager {
     h: number,
   ): void {
     this.chatLog.updateSpeechBubble(dt, playerPos, camera, w, h);
+    this.updateFloatingCombatTexts(dt, camera, w, h);
+  }
+
+  spawnFloatingCombatText(evt: FloatingCombatText): void {
+    const el = document.createElement('div');
+    el.className = `floating-combat-text tone-${evt.tone}`;
+    el.textContent = evt.text;
+    this.floatingLayer.appendChild(el);
+    this.floatingTexts.push({
+      el,
+      worldPos: evt.worldPos.clone(),
+      age: 0,
+      duration: evt.tone === 'parry' || evt.tone === 'crit' ? 1.15 : 0.9,
+      driftX: (Math.random() - 0.5) * 28,
+    });
+  }
+
+  private updateFloatingCombatTexts(
+    dt: number,
+    camera: THREE.PerspectiveCamera,
+    viewportWidth: number,
+    viewportHeight: number,
+  ): void {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const item = this.floatingTexts[i];
+      item.age += dt;
+      if (item.age >= item.duration) {
+        item.el.remove();
+        this.floatingTexts.splice(i, 1);
+        continue;
+      }
+
+      const t = item.age / item.duration;
+      this.tmpFloatVec.copy(item.worldPos);
+      this.tmpFloatVec.y += t * 0.85;
+      this.tmpFloatVec.project(camera);
+
+      if (this.tmpFloatVec.z >= 1) {
+        item.el.style.opacity = '0';
+        continue;
+      }
+
+      const sx = (this.tmpFloatVec.x * 0.5 + 0.5) * viewportWidth + item.driftX * t;
+      const sy = (-this.tmpFloatVec.y * 0.5 + 0.5) * viewportHeight - t * 22;
+      item.el.style.left = `${sx}px`;
+      item.el.style.top = `${sy}px`;
+      item.el.style.opacity = String(t > 0.65 ? Math.max(0, 1 - (t - 0.65) / 0.35) : 1);
+    }
   }
 }

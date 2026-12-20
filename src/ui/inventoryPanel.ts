@@ -3,6 +3,7 @@ import {
   CHEST_SIZE,
   EQUIP_SLOTS,
   ITEM_CATALOG,
+  formatItemCombatStats,
   type ContainerId,
   type InventorySystem,
   type SlotAddress,
@@ -213,8 +214,12 @@ export class InventoryPanel {
             const res = this.inventory.quickEquip(addr);
             if (res.moved) {
               this.hideTooltip();
+              const statBadges = formatItemCombatStats(def.id);
+              const statSuffix = statBadges.length > 0 ? ` (${statBadges.join(' · ')})` : '';
               this.callbacks.onLog(
-                addr.container === 'equipment' ? `Unequipped ${def.name}.` : `Equipped ${def.name}.`,
+                addr.container === 'equipment'
+                  ? `Unequipped ${def.name}.`
+                  : `Equipped ${def.name}${statSuffix}.`,
                 'action',
               );
             } else if (res.message) {
@@ -270,7 +275,9 @@ export class InventoryPanel {
             const def = ITEM_CATALOG[d.itemId];
             if (def) {
               if (target.container === 'equipment') {
-                this.callbacks.onLog(`Equipped ${def.name}.`, 'action');
+                const statBadges = formatItemCombatStats(def.id);
+                const statSuffix = statBadges.length > 0 ? ` (${statBadges.join(' · ')})` : '';
+                this.callbacks.onLog(`Equipped ${def.name}${statSuffix}.`, 'action');
               } else if (target.container === 'chest') {
                 this.callbacks.onLog(`Stored ${def.name} in Inn Storage Chest.`, 'action');
               } else if (d.from.container === 'chest') {
@@ -347,6 +354,11 @@ export class InventoryPanel {
     const slotTag = def.slotHint
       ? `Equippable: ${def.slotHint}`
       : def.category.charAt(0).toUpperCase() + def.category.slice(1);
+    const statBadges = formatItemCombatStats(itemId);
+    const statsHtml =
+      statBadges.length > 0
+        ? `<div class="tooltip-stats">${statBadges.map((s) => `<span class="tooltip-stat-pill">${s}</span>`).join('')}</div>`
+        : '';
 
     this.tooltip.innerHTML = `
       <div class="tooltip-title">
@@ -354,6 +366,7 @@ export class InventoryPanel {
         <span class="tooltip-stack">${count} / ${def.maxStack}</span>
       </div>
       <div class="tooltip-meta">${slotTag}</div>
+      ${statsHtml}
       <div class="tooltip-desc">${def.description}</div>
     `;
     this.tooltip.classList.remove('hidden');

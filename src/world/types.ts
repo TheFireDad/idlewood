@@ -105,6 +105,7 @@ export interface ZoneDef {
 export interface InteriorInteractableDef {
   type: string;
   x: number;
+  y?: number;
   z: number;
   interact: string;
 }
@@ -112,6 +113,8 @@ export interface InteriorInteractableDef {
 export interface InteriorDef {
   label: string;
   entryFrom: string;
+  spawnPoint?: SpawnPoint;
+  spawnPoints?: SpawnPoint[];
   returnSpawn: SpawnPoint;
   size: {
     width: number;
@@ -156,10 +159,25 @@ export interface PlacedPropDef {
   glbPath?: string;
 }
 
+export interface Vec3XYZ {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface PlacedModularPieceDef {
+  id: string;
+  assetPath: string;
+  position: Vec3XYZ;
+  rotation: Vec3XYZ;
+  scale: Vec3XYZ;
+}
+
 export interface WorldLayout {
   meta: WorldMeta;
   terrain: TerrainDef;
   zones: ZoneDef[];
   interiors: Record<string, InteriorDef>;
   props?: PlacedPropDef[];
+  modularPieces?: PlacedModularPieceDef[];
 }

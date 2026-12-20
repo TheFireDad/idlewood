@@ -84,6 +84,20 @@ export function serializeWorldLayout(layout: WorldLayout): string {
     }
   }
 
+  if (clean.modularPieces) {
+    for (const mp of clean.modularPieces) {
+      mp.position.x = round2(mp.position.x);
+      mp.position.y = round2(mp.position.y);
+      mp.position.z = round2(mp.position.z);
+      mp.rotation.x = round2(mp.rotation.x);
+      mp.rotation.y = round2(mp.rotation.y);
+      mp.rotation.z = round2(mp.rotation.z);
+      mp.scale.x = round2(mp.scale.x);
+      mp.scale.y = round2(mp.scale.y);
+      mp.scale.z = round2(mp.scale.z);
+    }
+  }
+
   return JSON.stringify(clean, null, 2);
 }
 

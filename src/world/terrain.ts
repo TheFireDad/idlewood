@@ -248,13 +248,76 @@ export function getTerrainHeight(x: number, z: number, layout: WorldLayout): num
   return h;
 }
 
-export function getWalkableHeight(x: number, z: number, layout: WorldLayout): number {
+export function getWalkableHeight(
+  x: number,
+  z: number,
+  layout: WorldLayout,
+  currentY?: number,
+): number {
   const terrainY = getTerrainHeight(x, z, layout);
   const dockY = getDockWalkHeight(x, z, layout.terrain.lake.dock);
-  if (dockY !== null) {
-    return Math.max(terrainY, dockY);
+  let h = dockY !== null ? Math.max(terrainY, dockY) : terrainY;
+
+  // Keep player grounded flush on the Idlewood Inn timber plank floor, West-wall staircase,
+  // and upstairs hallway gallery (no sinking, floating, or unwanted floor-snapping under the gallery)
+  for (const zone of layout.zones) {
+    if (!zone.landmarks) continue;
+    for (const lm of zone.landmarks) {
+      if (lm.id === 'idlewood_inn') {
+        const rot = lm.rotationY ?? 0;
+        const dx = x - lm.x;
+        const dz = z - lm.z;
+        const cos = Math.cos(rot);
+        const sin = Math.sin(rot);
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        if (Math.abs(lx) <= 7.0 && Math.abs(lz) <= 5.5) {
+          const innFloorY = getTerrainHeight(lm.x, lm.z, layout) + 0.055;
+          h = Math.max(h, innFloorY);
+
+          const upstairsY = innFloorY + 2.65;
+          // West-wall interior staircase: rises smoothly South (+3.35) -> North (-1.20) along lx in [-6.88, -5.26]
+          if (lx >= -6.88 && lx <= -5.26 && lz >= -1.25 && lz <= 3.45) {
+            const t = THREE.MathUtils.clamp((3.35 - lz) / (3.35 - -1.2), 0, 1);
+            const stairY = innFloorY + t * 2.65;
+            if (currentY === undefined || stairY <= currentY + 0.95) {
+              h = Math.max(h, stairY);
+            }
+          }
+
+          // Upstairs Hallway Gallery (NW upper landing leading to Player Room doors)
+          if (lx >= -6.88 && lx <= -3.38 && lz >= -5.35 && lz <= -1.18) {
+            if (currentY !== undefined && currentY >= innFloorY + 1.55) {
+              h = Math.max(h, upstairsY);
+            }
+          }
+        }
+      }
+    }
   }
-  return terrainY;
+
+  // Support walking cleanly on placed modular Floor_* / HoleCover_* tiles (including stacked stories)
+  if (layout.modularPieces) {
+    for (const mp of layout.modularPieces) {
+      if (!/\/(floor_|holecover_)/i.test(mp.assetPath)) continue;
+      const sx = Math.abs(mp.scale.x || 1);
+      const sz = Math.abs(mp.scale.z || 1);
+      const dx = x - mp.position.x;
+      const dz = z - mp.position.z;
+      const cos = Math.cos(mp.rotation.y || 0);
+      const sin = Math.sin(mp.rotation.y || 0);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      if (Math.abs(lx) <= 1.05 * sx && Math.abs(lz) <= 1.05 * sz) {
+        const floorTopY = mp.position.y + 0.02;
+        if (currentY === undefined || floorTopY <= currentY + 0.85) {
+          h = Math.max(h, floorTopY);
+        }
+      }
+    }
+  }
+
+  return h;
 }
 
 export function isDeepWater(x: number, z: number, layout: WorldLayout): boolean {

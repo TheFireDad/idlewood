@@ -53,6 +53,7 @@ export class InteractionSystem {
 
     for (const item of this.interactables) {
       if (item.scene !== scene) continue;
+      if (item.targetMesh && !item.targetMesh.visible) continue;
 
       const anchor =
         item.category === 'creature' && item.targetMesh

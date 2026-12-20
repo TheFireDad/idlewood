@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { PlacedPropDef, PropPrefabId, WorldLayout } from '../world/types.ts';
+import type {
+  PlacedModularPieceDef,
+  PlacedPropDef,
+  PropPrefabId,
+  WorldLayout,
+} from '../world/types.ts';
 import type { EditableObject } from '../systems/types.ts';
 import type { OverworldBundle } from '../world/overworldBuilder.ts';
 import {
@@ -13,8 +18,21 @@ import {
 import { saveWorldLayoutDraft } from '../world/layoutLoader.ts';
 import { PREFAB_CATALOG, buildPrefabGhost } from '../world/prefabs.ts';
 import { DECOR_CATALOG, isDecorPrefab, loadDecorInstance } from '../world/decorLoader.ts';
+import {
+  MODULAR_GRID_SIZE,
+  findModularAssetByPath,
+} from '../world/modularCatalog.ts';
+import { loadModularPieceInstance, logModularCatalogSummary } from '../world/modularLoader.ts';
 
 export type EditorMode = 'translate' | 'rotate';
+
+export interface ModularPlacementState {
+  activeAssetPath: string | null;
+  gridSize: number;
+  heightStep: number;
+  heightOffset: number;
+  yawDeg: number;
+}
 
 export interface SelectedRoadPoint {
   pathIndex: number;
@@ -42,6 +60,7 @@ export interface WorldEditorCallbacks {
   onModeChange: (mode: EditorMode) => void;
   onActiveChange: (active: boolean) => void;
   onPlacementChange: (prefab: PropPrefabId | null) => void;
+  onModularStateChange?: (state: ModularPlacementState) => void;
   onDraftSaved: () => void;
 }
 
@@ -135,9 +154,14 @@ export class WorldEditor {
     pathId: string;
   }> = [];
 
-  // Build / Placement Mode state
+  // Build / Placement Mode state (regular prefabs, decor .glb, and modular glTF pieces)
   private placingPrefab: PropPrefabId | null = null;
   private placingGlbPath: string | undefined = undefined;
+  private placingModularPath: string | null = null;
+  private modularGridSize = MODULAR_GRID_SIZE;
+  private modularHeightStep = 1.0;
+  private modularHeightOffset = 0;
+  private lastModularBaseY = 0;
   private placementLoadSeq = 0;
   private placementGhost: THREE.Group | null = null;
   private placementYaw = 0;
@@ -193,7 +217,11 @@ export class WorldEditor {
   }
 
   isPlacing(): boolean {
-    return this.placingPrefab !== null;
+    return this.placingPrefab !== null || this.placingModularPath !== null;
+  }
+
+  isPlacingModular(): boolean {
+    return this.placingModularPath !== null;
   }
 
   getMode(): EditorMode {
@@ -214,8 +242,10 @@ export class WorldEditor {
     if (active) {
       if (document.pointerLockElement) document.exitPointerLock?.();
       this.rebuildRoadHandles();
+      logModularCatalogSummary();
+      this.emitModularState();
       this.callbacks.onLog(
-        'Dev Mode enabled — click objects/road handles, use Build tab to place props, or toggle Fly Mode.',
+        'Dev Mode enabled — click objects/road handles, use Build or Modular tabs to place pieces, or toggle Fly Mode.',
         'action',
       );
     } else {
@@ -248,11 +278,13 @@ export class WorldEditor {
 
     this.clearSelection();
     this.removeGhost();
+    this.placingModularPath = null;
     this.placingPrefab = prefab;
     this.placingGlbPath = customGlbPath;
     this.placementYaw = 0;
     this.placementValid = false;
     const seq = ++this.placementLoadSeq;
+    this.emitModularState();
 
     if (isDecorPrefab(prefab)) {
       const decorMeta =
@@ -293,19 +325,107 @@ export class WorldEditor {
     );
   }
 
+  startModularPlacement(assetPath: string): void {
+    if (!this.active) this.setActive(true);
+    if (this.placingModularPath === assetPath) {
+      this.cancelPlacement();
+      return;
+    }
+
+    this.clearSelection();
+    this.removeGhost();
+    this.placingPrefab = null;
+    this.placingGlbPath = undefined;
+    this.placingModularPath = assetPath;
+    // Keep current 90° yaw & height offset when switching pieces so walls/corners/roofs align immediately!
+    this.placementYaw = Math.round(this.placementYaw / (Math.PI / 2)) * (Math.PI / 2);
+    this.placementValid = false;
+    const seq = ++this.placementLoadSeq;
+
+    const entry = findModularAssetByPath(assetPath);
+    const label = entry?.label ?? assetPath.split('/').pop() ?? 'Modular Piece';
+    this.callbacks.onPlacementChange(null);
+    this.emitModularState();
+
+    void loadModularPieceInstance(assetPath, true)
+      .then((loaded) => {
+        if (seq !== this.placementLoadSeq || this.placingModularPath !== assetPath) return;
+        this.placementGhost = loaded.group;
+        this.placementGhost.rotation.y = this.placementYaw;
+        this.placementGhost.visible = false;
+        this.scene.add(this.placementGhost);
+        this.callbacks.onLog(
+          `Modular: ${label} — LMB Place · R/Q/E 90° Rot · Scroll/↑↓ Height · RMB/Esc Cancel.`,
+          'action',
+        );
+      })
+      .catch((err: unknown) => {
+        if (seq !== this.placementLoadSeq) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.callbacks.onLog(`Could not load modular piece "${assetPath}": ${msg}`, 'info');
+        this.cancelPlacement();
+      });
+  }
+
+  setModularGridSize(size: number): void {
+    this.modularGridSize = Math.max(0, size);
+    this.emitModularState();
+  }
+
+  setModularHeightStep(step: number): void {
+    this.modularHeightStep = Math.max(0.25, step);
+    this.emitModularState();
+  }
+
+  adjustModularHeight(dir: 1 | -1): void {
+    this.modularHeightOffset =
+      Math.round((this.modularHeightOffset + dir * this.modularHeightStep) * 100) / 100;
+    if (this.placingModularPath && this.placementGhost && this.placementValid) {
+      this.placementGhost.position.y = this.lastModularBaseY + this.modularHeightOffset;
+    }
+    this.emitModularState();
+  }
+
+  resetModularHeight(): void {
+    this.modularHeightOffset = 0;
+    if (this.placingModularPath && this.placementGhost && this.placementValid) {
+      this.placementGhost.position.y = this.lastModularBaseY;
+    }
+    this.emitModularState();
+  }
+
+  private emitModularState(): void {
+    const rawDeg = Math.round(((this.placementYaw * 180) / Math.PI) % 360);
+    const yawDeg = ((rawDeg % 360) + 360) % 360;
+    this.callbacks.onModularStateChange?.({
+      activeAssetPath: this.placingModularPath,
+      gridSize: this.modularGridSize,
+      heightStep: this.modularHeightStep,
+      heightOffset: this.modularHeightOffset,
+      yawDeg,
+    });
+  }
+
   cancelPlacement(): void {
-    if (!this.placingPrefab) return;
+    if (!this.placingPrefab && !this.placingModularPath) return;
     this.placementLoadSeq++;
     this.placingPrefab = null;
     this.placingGlbPath = undefined;
+    this.placingModularPath = null;
     this.placementValid = false;
     this.removeGhost();
     this.callbacks.onPlacementChange(null);
+    this.emitModularState();
   }
 
   rotatePlacement(deltaRadians: number): void {
     if (!this.placementGhost) return;
     this.placementYaw += deltaRadians;
+    if (this.placingModularPath) {
+      // Snap modular rotation strictly to clean 90° increments
+      this.placementYaw = Math.round(this.placementYaw / (Math.PI / 2)) * (Math.PI / 2);
+      this.emitModularState();
+    }
     this.placementGhost.rotation.y = this.placementYaw;
   }
 
@@ -316,7 +436,41 @@ export class WorldEditor {
   }
 
   private commitPlacement(keepPlacing: boolean): void {
-    if (!this.placingPrefab || !this.placementGhost || !this.placementValid) return;
+    if (!this.placementGhost || !this.placementValid) return;
+
+    // 1. Modular glTF/glb building piece placement (persists in worldLayout.modularPieces)
+    if (this.placingModularPath) {
+      const assetPath = this.placingModularPath;
+      const pos = this.placementGhost.position;
+      const entry = findModularAssetByPath(assetPath);
+      const safeKey = (entry?.id ?? 'mod').toLowerCase().replace(/[^a-z0-9_]/g, '');
+      const def: PlacedModularPieceDef = {
+        id: `mod_${safeKey}_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`,
+        assetPath,
+        position: { x: pos.x, y: pos.y, z: pos.z },
+        rotation: { x: 0, y: this.placementYaw, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+      };
+
+      if (!this.layout.modularPieces) {
+        this.layout.modularPieces = [];
+      }
+      this.layout.modularPieces.push(def);
+      this.overworld.spawnModularPiece(def);
+      this.overworld.refreshGrass();
+      saveWorldLayoutDraft(this.layout);
+      this.callbacks.onDraftSaved();
+
+      const label = entry?.label ?? assetPath.split('/').pop() ?? 'Modular Piece';
+      this.callbacks.onLog(
+        `Placed modular ${label} at (${pos.x.toFixed(1)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(1)}).`,
+        'action',
+      );
+      return;
+    }
+
+    // 2. Standard prefab / decor .glb placement
+    if (!this.placingPrefab) return;
 
     const prefab = this.placingPrefab;
     const glbPath = this.placingGlbPath;
@@ -586,26 +740,43 @@ export class WorldEditor {
 
   private bindPointerEvents(): void {
     this.domElement.addEventListener('pointermove', (e) => {
-      if (!this.active || !this.placingPrefab || !this.placementGhost) return;
+      if (!this.active || !this.isPlacing() || !this.placementGhost) return;
       this.updateRaycasterFromClient(e.clientX, e.clientY);
 
-      // Raycast interior floors/tables/counters + terrain so decor drops straight inside Idlewood Inn
-      const targets: THREE.Object3D[] = isDecorPrefab(this.placingPrefab)
-        ? [...this.overworld.placeableSurfaces, this.overworld.terrainMesh]
-        : [this.overworld.terrainMesh];
+      const isModular = this.placingModularPath !== null;
+      const targets: THREE.Object3D[] =
+        isModular || (this.placingPrefab && isDecorPrefab(this.placingPrefab))
+          ? [...this.overworld.placeableSurfaces, this.overworld.terrainMesh]
+          : [this.overworld.terrainMesh];
       const hits = this.raycaster.intersectObjects(targets, true);
 
       if (hits.length > 0) {
         const hit = hits[0];
         const pt = hit.point;
         const b = this.layout.meta.bounds;
-        const cx = THREE.MathUtils.clamp(pt.x, b.minX + 6, b.maxX - 6);
-        const cz = THREE.MathUtils.clamp(pt.z, b.minZ + 6, b.maxZ - 6);
-        const cy =
-          hit.object === this.overworld.terrainMesh
-            ? getTerrainHeight(cx, cz, this.layout)
-            : pt.y;
-        this.placementGhost.position.set(cx, cy, cz);
+        let cx = THREE.MathUtils.clamp(pt.x, b.minX + 6, b.maxX - 6);
+        let cz = THREE.MathUtils.clamp(pt.z, b.minZ + 6, b.maxZ - 6);
+
+        if (isModular) {
+          if (this.modularGridSize > 0) {
+            cx = Math.round(cx / this.modularGridSize) * this.modularGridSize;
+            cz = Math.round(cz / this.modularGridSize) * this.modularGridSize;
+          }
+          const baseY =
+            hit.object === this.overworld.terrainMesh
+              ? getTerrainHeight(cx, cz, this.layout)
+              : Math.round(pt.y * 20) / 20;
+          this.lastModularBaseY = baseY;
+          const cy = baseY + this.modularHeightOffset;
+          this.placementGhost.position.set(cx, cy, cz);
+        } else {
+          const cy =
+            hit.object === this.overworld.terrainMesh
+              ? getTerrainHeight(cx, cz, this.layout)
+              : pt.y;
+          this.placementGhost.position.set(cx, cy, cz);
+        }
+
         this.placementGhost.rotation.y = this.placementYaw;
         this.placementGhost.visible = true;
         this.placementValid = true;
@@ -618,10 +789,15 @@ export class WorldEditor {
     this.domElement.addEventListener(
       'wheel',
       (e) => {
-        if (!this.active || !this.placingPrefab) return;
+        if (!this.active || !this.isPlacing()) return;
         e.preventDefault();
-        const step = (Math.PI / 12) * (e.deltaY > 0 ? 1 : -1); // 15° steps
-        this.rotatePlacement(step);
+        if (this.placingModularPath) {
+          // Scroll wheel adjusts vertical stacking/height offset for modular building
+          this.adjustModularHeight(e.deltaY < 0 ? 1 : -1);
+        } else {
+          const step = (Math.PI / 12) * (e.deltaY > 0 ? 1 : -1); // 15° steps
+          this.rotatePlacement(step);
+        }
       },
       { passive: false },
     );
@@ -639,7 +815,7 @@ export class WorldEditor {
 
       // Right-click handling: cancel placement mode OR delete hovered road control point
       if (e.button === 2) {
-        if (this.placingPrefab) {
+        if (this.isPlacing()) {
           this.cancelPlacement();
           return;
         }
@@ -661,7 +837,7 @@ export class WorldEditor {
       if (e.button !== 0) return;
 
       // Placement Mode commit
-      if (this.placingPrefab) {
+      if (this.isPlacing()) {
         this.commitPlacement(e.shiftKey);
         return;
       }

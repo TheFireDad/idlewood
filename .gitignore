@@ -1,22 +1,35 @@
-# Logs
+# Logs & usage tracking outputs
 logs
+logs/
 *.log
+*.jsonl
+.dev-logs/
+.agy-usage*
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Local environment & caches
+.env
+.env.local
+.env.*.local
+.vite/
+.cache/
+
 node_modules
 dist
 dist-ssr
 *.local
 
-# Editor directories and files
+# Editor & OS files
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
+desktop.ini
 *.suo
 *.ntvs*
 *.njsproj

@@ -5,6 +5,7 @@ export type KeyAction =
   | 'moveRight'
   | 'jump'
   | 'sprint'
+  | 'block'
   | 'interact'
   | 'inventory'
   | 'skills'
@@ -25,6 +26,7 @@ export const KEY_ACTION_LIST: readonly KeyActionMeta[] = [
   { action: 'moveRight', label: 'Move Right', group: 'Movement', defaultCode: 'KeyD' },
   { action: 'jump', label: 'Jump', group: 'Movement', defaultCode: 'Space' },
   { action: 'sprint', label: 'Sprint', group: 'Movement', defaultCode: 'ShiftLeft' },
+  { action: 'block', label: 'Block / Parry (or RMB)', group: 'Gameplay', defaultCode: 'KeyF' },
   { action: 'interact', label: 'Interact', group: 'Gameplay', defaultCode: 'KeyE' },
   { action: 'inventory', label: 'Inventory', group: 'Interface', defaultCode: 'KeyI' },
   { action: 'skills', label: 'Skills Panel', group: 'Interface', defaultCode: 'KeyK' },

@@ -159,13 +159,22 @@
   ],
   "interiors": {
     "inn_room_01": {
-      "label": "Idlewood Inn - Rented Room",
+      "label": "Idlewood Inn - Great Room",
       "entryFrom": "idlewood_inn",
-      "returnSpawn": { "x": -14, "y": 0, "z": -9 },
-      "size": { "width": 8, "depth": 8 },
+      "spawnPoint": { "x": -15.2, "y": 0.05, "z": -13.8, "facing": "east" },
+      "spawnPoints": [
+        { "x": -16.6, "y": 0.05, "z": -14.8, "facing": "east" },
+        { "x": -15.2, "y": 0.05, "z": -15.0, "facing": "south" },
+        { "x": -13.8, "y": 0.05, "z": -14.8, "facing": "east" },
+        { "x": -16.6, "y": 0.05, "z": -13.0, "facing": "east" },
+        { "x": -15.2, "y": 0.05, "z": -12.8, "facing": "south" },
+        { "x": -13.8, "y": 0.05, "z": -13.0, "facing": "east" }
+      ],
+      "returnSpawn": { "x": -14, "y": 0, "z": -7 },
+      "size": { "width": 14, "depth": 11 },
       "interactables": [
-        { "type": "bed", "x": -2.5, "z": -2.5, "interact": "Rest (Restore HP & Stamina)" },
-        { "type": "storage_chest", "x": 2.5, "z": -2.5, "interact": "Open Storage" }
+        { "type": "player_room_door", "x": -5.1, "y": 2.65, "z": -4.85, "interact": "Rest in Player Room (Restore HP & Stamina)" },
+        { "type": "storage_chest", "x": -3.4, "z": 4.65, "interact": "Open Storage" }
       ]
     }
   },
